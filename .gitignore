@@ -1,0 +1,22 @@
+# Build outputs
+build/
+out/
+bin/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+*.old
+
+# Runtime & user data
+*.log
+mods/
+persona/
+shaders/
+.vs/
+.vscode/
+CMakeUserPresets.json
