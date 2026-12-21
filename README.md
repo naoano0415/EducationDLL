@@ -4,13 +4,53 @@
 
 ## 使い方
 
-1. **`option.exe`** を開いて Mod の導入・有効/無効の切り替え・各 Mod の設定を行います。
-   - `+ Mod を追加` ボタン、または `.dll` ファイルをウィンドウにドラッグ＆ドロップして `mods\` へ導入できます。
-   - 左のリストのチェックボックスで Mod の有効 / 無効（`.dll` ↔ `.dll.disabled`）を切り替えられます。
-   - ModMenu API に対応した Mod を選択すると、右側に設定画面が表示されます。
-   - `ランチャー設定` から UWP の AUMID (`config.ini`) を編集でき、`▶ Minecraft 起動` からそのまま起動できます。
+1. **`option.exe`** を開いて Mod の導入・ダウンロード・有効/無効の切り替え・各 Mod の設定を行います。
+   - **「インストール済み」タブ**:
+     - 左の検索ボックス・絞り込みドロップダウン（`すべて` / `有効のみ` / `無効のみ` / `API対応` / `更新あり`）で素早く探せます。
+     - チェックボックスで Mod の有効 / 無効（`.dll` ↔ `.dll.disabled`）を切り替えられます。
+     - 右クリックメニューから有効/無効切替・エクスプローラーで表示・`.ini` を開く・削除が可能です。
+     - ModMenu API に対応した Mod を選択すると右側に設定画面が表示され、未保存の変更がある場合は警告・保存インジケーターが表示されます。
+   - **「Mod を探す / ダウンロード」タブ**:
+     - `mods_manifest.json`（または `config.ini` のリモート URL）に登録されている Mod を一覧表示し、直接ダウンロードして `mods\` へ導入できます。
+     - 導入済み Mod とバージョンを比較し、更新がある場合は **`最新版に更新`** と表示されます。
+     - `URLから直接DL...` から任意の HTTP/HTTPS `.dll` URL を直接ダウンロードすることもできます。
+     - ダウンロード時は Windows PE ヘッダー (`MZ`) の検証と、マニフェストに `sha256` が指定されている場合は SHA-256 検証を自動で行います。
+   - **便利な操作**:
+     - `+ DLL追加` ボタン、または `.dll` ファイルをウィンドウにドラッグ＆ドロップして `mods\` へ導入できます。
+     - `設定` から UWP の AUMID (`config.ini` `[UWP]`) とリモートマニフェスト URL (`[Manifest]`) を編集できます。
+     - `▶ Minecraft 起動` からそのまま起動できます。
+     - ショートカット: `Ctrl+S`（設定を保存）/ `Ctrl+F`（検索欄にフォーカス）/ `F5`（一覧・マニフェストを再読み込み）
 2. **`EducationDLL.exe`** を実行すると、`mods\` フォルダ内の有効な `.dll` に UWP AppContainer 用のアクセス権限を自動付与し、UWP 版 Minecraft Education 起動直後に順次ロードします。
    - `4DSkin.dll` のように `InitializeHooks` をエクスポートする DLL は自動で初期化完了まで待機します。
+
+## Mod マニフェスト (`mods_manifest.json`)
+
+`option.exe` と同じ階層の `mods_manifest.json` に Mod 情報を登録すると、「Mod を探す / ダウンロード」タブから直接ダウンロードできるようになります。
+`config.ini` の `[Manifest]` セクションに `Url=` を設定すると、リモートにホストした `mods_manifest.json` を自動取得できます（空欄の場合はローカルファイルを使用）。
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "EducationDLL Mod Catalog",
+  "updatedAt": "2026-12-21",
+  "mods": [
+    {
+      "id": "appcustomizer",
+      "name": "AppCustomizer",
+      "version": "1.0.0",
+      "author": "AuthorName",
+      "description": "Mod の説明文",
+      "category": "UI / カスタマイズ",
+      "fileName": "AppCustomizer.dll",
+      "downloadUrl": "https://example.com/AppCustomizer.dll",
+      "homepage": "https://example.com/",
+      "sha256": "",
+      "sizeBytes": 0,
+      "tags": ["ui", "icon"]
+    }
+  ]
+}
+```
 
 ## `4DSkin.dll` を入れて使う場合
 

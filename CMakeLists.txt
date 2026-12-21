@@ -18,10 +18,12 @@ endif()
 
 add_executable(option WIN32
     src/option.cpp
+    src/mod_manifest.cpp
     src/option.manifest
 )
 target_include_directories(option PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
 target_link_libraries(option PRIVATE
     user32
@@ -33,6 +35,8 @@ target_link_libraries(option PRIVATE
     ole32
     uuid
     uxtheme
+    winhttp
+    bcrypt
 )
 target_compile_definitions(option PRIVATE UNICODE _UNICODE NOMINMAX)
 if(MSVC)
