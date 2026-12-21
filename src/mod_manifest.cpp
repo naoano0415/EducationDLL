@@ -146,10 +146,11 @@ bool ParseManifestJsonText(const std::string& jsonText, const std::wstring& sour
         ManifestModEntry e;
         e.id = TrimW(Utf8ToWide(item.GetString("id", "")));
         e.name = TrimW(Utf8ToWide(item.GetString("name", "")));
-        e.version = TrimW(Utf8ToWide(item.GetString("version", "1.0.0")));
+        e.version = TrimW(Utf8ToWide(item.GetString("version", "")));
         e.author = TrimW(Utf8ToWide(item.GetString("author", "不明")));
         e.description = Utf8ToWide(item.GetString("description", ""));
         e.category = TrimW(Utf8ToWide(item.GetString("category", "その他")));
+        e.repo = TrimW(Utf8ToWide(item.GetString("repo", "")));
         e.fileName = TrimW(Utf8ToWide(item.GetString("fileName", "")));
         e.downloadUrl = TrimW(Utf8ToWide(item.GetString("downloadUrl", "")));
         e.homepage = TrimW(Utf8ToWide(item.GetString("homepage", "")));
@@ -167,6 +168,15 @@ bool ParseManifestJsonText(const std::string& jsonText, const std::wstring& sour
 
         if (e.fileName.empty() && !e.downloadUrl.empty()) {
             e.fileName = ExtractFileNameFromUrl(e.downloadUrl);
+        }
+        // Auto-populate downloadUrl and homepage from GitHub repo when omitted
+        if (!e.repo.empty()) {
+            if (e.downloadUrl.empty() && !e.fileName.empty()) {
+                e.downloadUrl = L"https://github.com/" + e.repo + L"/releases/latest/download/" + e.fileName;
+            }
+            if (e.homepage.empty()) {
+                e.homepage = L"https://github.com/" + e.repo;
+            }
         }
         if (e.name.empty()) {
             e.name = e.fileName.empty() ? e.id : e.fileName;
@@ -400,6 +410,59 @@ bool LoadManifestFromUrl(const std::wstring& url, ModManifest& outManifest, std:
         outErr);
     if (!ok) return false;
     return ParseManifestJsonText(body, url, true, outManifest, outErr);
+}
+
+static std::wstring StripLeadingV(std::wstring v) {
+    if (!v.empty() && (v[0] == L'v' || v[0] == L'V')) {
+        v.erase(v.begin());
+    }
+    return v;
+}
+
+void ResolveManifestLatestReleases(ModManifest& manifest) {
+    for (auto& e : manifest.mods) {
+        if (e.repo.empty()) continue;
+
+        std::wstring apiUrl = L"https://api.github.com/repos/" + e.repo + L"/releases/latest";
+        std::string body;
+        std::wstring err;
+        bool ok = HttpGetToSink(
+            apiUrl,
+            2u * 1024u * 1024u,
+            [&](const BYTE* data, DWORD len) {
+                body.append(reinterpret_cast<const char*>(data), len);
+                return true;
+            },
+            nullptr,
+            nullptr,
+            err);
+        if (!ok) continue;
+
+        json::Value root;
+        std::string parseErr;
+        if (!json::Parse(body, root, parseErr) || !root.IsObject()) continue;
+
+        std::wstring tag = TrimW(Utf8ToWide(root.GetString("tag_name", "")));
+        if (!tag.empty()) {
+            e.version = StripLeadingV(tag);
+            e.versionResolved = true;
+        }
+
+        std::wstring targetFileLower = ToLowerW(e.fileName);
+        if (const json::Value* assets = root.Get("assets"); assets && assets->IsArray()) {
+            for (const auto& a : assets->arrVal) {
+                if (!a.IsObject()) continue;
+                std::wstring assetName = TrimW(Utf8ToWide(a.GetString("name", "")));
+                if (ToLowerW(assetName) == targetFileLower) {
+                    std::wstring url = TrimW(Utf8ToWide(a.GetString("browser_download_url", "")));
+                    if (!url.empty()) e.downloadUrl = url;
+                    int64_t sz = a.GetInt("size", 0);
+                    if (sz > 0) e.sizeBytes = static_cast<uint64_t>(sz);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 bool ComputeFileSha256Hex(const std::wstring& filePath, std::wstring& outHex, std::wstring& outErr) {

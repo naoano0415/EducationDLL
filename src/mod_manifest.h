@@ -13,15 +13,17 @@ namespace edudll {
 struct ManifestModEntry {
     std::wstring id;
     std::wstring name;
-    std::wstring version;
+    std::wstring version;          // Empty until resolved from GitHub Releases (when repo is set)
     std::wstring author;
     std::wstring description;
     std::wstring category;
+    std::wstring repo;             // Optional GitHub "owner/repo" for dynamic latest release lookup
     std::wstring fileName;
     std::wstring downloadUrl;
     std::wstring homepage;
-    std::wstring sha256; // Optional lowercase hex SHA-256
+    std::wstring sha256;           // Optional lowercase hex SHA-256
     uint64_t sizeBytes = 0;
+    bool versionResolved = false;  // True once latest release info was fetched from GitHub API
     std::vector<std::wstring> tags;
 };
 
@@ -46,6 +48,10 @@ bool LoadManifestFromFile(const std::wstring& filePath, ModManifest& outManifest
 
 // Fetch and parse manifest from an HTTP/HTTPS URL using WinHTTP.
 bool LoadManifestFromUrl(const std::wstring& url, ModManifest& outManifest, std::wstring& outErr);
+
+// Resolve latest version, downloadUrl, and sizeBytes from GitHub Releases API
+// for every entry in manifest that specifies a "repo" ("owner/repo").
+void ResolveManifestLatestReleases(ModManifest& manifest);
 
 // Download a DLL (or arbitrary file) from an HTTP/HTTPS URL to destPath atomically.
 // If verifyPeHeader is true, validates that the downloaded file starts with "MZ".

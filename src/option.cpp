@@ -34,7 +34,9 @@ constexpr const wchar_t* kDefaultUwpAumid =
     L"Microsoft.MinecraftEducationEdition_8wekyb3d8bbwe!Microsoft.MinecraftEducationEdition";
 constexpr const wchar_t* kDisabledSuffix = L".disabled";
 constexpr const wchar_t* kLocalManifestName = L"mods_manifest.json";
-constexpr const wchar_t* kEduDllVersion = L"1.1.0";
+constexpr const wchar_t* kDefaultManifestUrl =
+    L"https://raw.githubusercontent.com/naoano0415/EducationDLL/main/mods_manifest.json";
+constexpr const wchar_t* kEduDllVersion = L"1.2.0";
 constexpr const wchar_t* kEduDllRepo = L"naoano0415/EducationDLL";
 
 // Custom window messages for async background operations
@@ -342,6 +344,7 @@ struct AsyncDownloadResult {
 
 struct AsyncManifestResult {
     bool ok = false;
+    bool silent = false;
     edudll::ModManifest manifest;
     std::wstring errMsg;
 };
@@ -1852,7 +1855,8 @@ void UpdateCatalogDetailPane() {
     bool hasUpdate = false;
     if (isInstalled) {
         const auto& m = g_app.allMods[static_cast<size_t>(instIdx)];
-        if (!m.version.empty() && m.version != L"-" && edudll::CompareVersions(m.version, entry.version) < 0) {
+        if (!m.version.empty() && m.version != L"-" && !entry.version.empty() &&
+            edudll::CompareVersions(m.version, entry.version) < 0) {
             hasUpdate = true;
         }
     }
@@ -2002,14 +2006,16 @@ void PopulateCatalogListView(const std::wstring& preserveFileName) {
         lvi.lParam = static_cast<LPARAM>(i);
         ListView_InsertItem(g_app.hwndCatList, &lvi);
 
-        ListView_SetItemText(g_app.hwndCatList, row, 1, const_cast<LPWSTR>(e.version.c_str()));
+        std::wstring verDisp = e.version.empty() ? L"最新" : e.version;
+        ListView_SetItemText(g_app.hwndCatList, row, 1, const_cast<LPWSTR>(verDisp.c_str()));
         ListView_SetItemText(g_app.hwndCatList, row, 2, const_cast<LPWSTR>(e.category.c_str()));
 
         int instIdx = FindInstalledIndexForManifest(e);
         std::wstring st = L"未導入";
         if (instIdx >= 0) {
             const auto& m = g_app.allMods[static_cast<size_t>(instIdx)];
-            if (!m.version.empty() && m.version != L"-" && edudll::CompareVersions(m.version, e.version) < 0) {
+            if (!m.version.empty() && m.version != L"-" && !e.version.empty() &&
+                edudll::CompareVersions(m.version, e.version) < 0) {
                 st = L"更新あり";
             } else {
                 st = L"導入済み";
@@ -2066,18 +2072,7 @@ void RefreshManifestAsync(bool forceShowError) {
     if (g_app.loadingManifest) return;
     std::wstring remoteUrl = WideTrim(ReadIniString(g_app.iniPath, L"Manifest", L"Url", L""));
     if (remoteUrl.empty()) {
-        edudll::ModManifest m;
-        std::wstring err;
-        if (edudll::LoadManifestFromFile(g_app.localManifestPath, m, err)) {
-            g_app.manifest = std::move(m);
-            CrossReferenceManifest();
-            PopulateModListView();
-            PopulateCatalogListView();
-            SetStatus(L"ローカルのマニフェスト (" + std::wstring(kLocalManifestName) + L") を読み込みました。");
-        } else if (forceShowError) {
-            MessageBoxW(g_app.hwndMain, err.c_str(), L"EducationDLL - マニフェスト読み込み", MB_OK | MB_ICONWARNING);
-        }
-        return;
+        remoteUrl = kDefaultManifestUrl;
     }
 
     if (g_app.manifestThread.joinable()) {
@@ -2085,11 +2080,15 @@ void RefreshManifestAsync(bool forceShowError) {
     }
     g_app.loadingManifest = true;
     EnableWindow(g_app.hwndCatRefresh, FALSE);
-    SetStatus(L"リモートマニフェストを取得中: " + remoteUrl);
+    SetStatus(L"ネットワークから最新マニフェスト & バージョンを取得中...");
 
-    g_app.manifestThread = std::thread([hwnd = g_app.hwndMain, remoteUrl]() {
+    g_app.manifestThread = std::thread([hwnd = g_app.hwndMain, remoteUrl, forceShowError]() {
         auto* res = new AsyncManifestResult();
+        res->silent = !forceShowError;
         res->ok = edudll::LoadManifestFromUrl(remoteUrl, res->manifest, res->errMsg);
+        if (res->ok) {
+            edudll::ResolveManifestLatestReleases(res->manifest);
+        }
         PostMessageW(hwnd, WM_APP_MANIFEST_DONE, 0, reinterpret_cast<LPARAM>(res));
     });
 }
@@ -2574,7 +2573,7 @@ LRESULT CALLBACK LauncherDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             SendMessageW(hDef, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.hFontNormal), TRUE);
             y += g_app.S(42);
 
-            mkLabel(L"リモート Mod マニフェスト URL (空欄の場合はローカルの mods_manifest.json を使用):", g_app.S(22), g_app.hFontBold);
+            mkLabel(L"リモート Mod マニフェスト URL (空欄時は既定の GitHub マニフェストを自動取得):", g_app.S(22), g_app.hFontBold);
             std::wstring curManifest = ReadIniString(g_app.iniPath, L"Manifest", L"Url", L"");
             st->hwndManifestEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", curManifest.c_str(),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
@@ -2585,7 +2584,7 @@ LRESULT CALLBACK LauncherDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 reinterpret_cast<LPARAM>(L"例: https://raw.githubusercontent.com/.../mods_manifest.json"));
             y += g_app.S(36);
 
-            HWND hClear = CreateWindowExW(0, L"BUTTON", L"ローカルのみ使用",
+            HWND hClear = CreateWindowExW(0, L"BUTTON", L"デフォルトに戻す",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                 pad, y, g_app.S(126), g_app.S(26),
                 hwnd, reinterpret_cast<HMENU>(IDC_DLG_MANIFEST_CLEAR), g_app.hInst, nullptr);
@@ -3506,7 +3505,7 @@ void PaintMainWindow(HWND hwnd) {
 
             Gdiplus::REAL bx = static_cast<Gdiplus::REAL>(textX);
             Gdiplus::REAL by = static_cast<Gdiplus::REAL>(iconY + g_app.S(31));
-            DrawPillBadge(g, bx, by, L"v" + e.version, Palette::BlueBg, Palette::Primary,
+            DrawPillBadge(g, bx, by, e.version.empty() ? L"最新" : (L"v" + e.version), Palette::BlueBg, Palette::Primary,
                 static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
             DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, e.category, Palette::GrayBg, Palette::TextBody,
                 static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
@@ -3803,6 +3802,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             LoadLocalManifestNow();
             LayoutMainWindow();
             RefreshMods();
+            RefreshManifestAsync(false);
             StartSelfUpdateCheck(true);
             return 0;
         }
@@ -3888,12 +3888,15 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 CrossReferenceManifest();
                 PopulateModListView();
                 PopulateCatalogListView();
-                SetStatus(L"リモートマニフェストを更新しました (" + std::to_wstring(g_app.manifest.mods.size()) + L" 件)。");
+                SetStatus(L"最新マニフェスト & バージョン情報を取得しました (" + std::to_wstring(g_app.manifest.mods.size()) + L" 件)。");
             } else {
                 std::wstring err = res ? res->errMsg : L"不明なエラー";
-                MessageBoxW(hwnd, (L"リモートマニフェストの取得に失敗しました。\nローカルの mods_manifest.json を使用します。\n\n" + err).c_str(),
-                    L"EducationDLL - マニフェスト更新", MB_OK | MB_ICONWARNING);
+                if (res && !res->silent) {
+                    MessageBoxW(hwnd, (L"マニフェストの取得に失敗しました。\nローカルの mods_manifest.json を使用します。\n\n" + err).c_str(),
+                        L"EducationDLL - マニフェスト更新", MB_OK | MB_ICONWARNING);
+                }
                 LoadLocalManifestNow();
+                SetStatus(L"オフラインのためローカルマニフェストを使用しています。");
             }
             return 0;
         }
@@ -3930,16 +3933,16 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             SetStatus(L"EducationDLL の新しいバージョン " + res->info.latestVersion + L" が利用可能です。");
 
             if (!res->info.downloadUrl.empty()) {
-                std::wstring msg = L"EducationDLL の新しいバージョンが公開されています。\n\n"
-                                   L"現在: v" + std::wstring(kEduDllVersion) + L"\n"
-                                   L"最新: " + res->info.latestVersion + L"\n"
-                                   L"アセット: " + res->info.assetName;
+                std::wstring updMsg = L"EducationDLL の新しいバージョンが公開されています。\n\n"
+                                      L"現在: v" + std::wstring(kEduDllVersion) + L"\n"
+                                      L"最新: " + res->info.latestVersion + L"\n"
+                                      L"アセット: " + res->info.assetName;
                 if (res->info.assetSize > 0) {
-                    msg += L" (" + edudll::FormatByteSize(res->info.assetSize) + L")";
+                    updMsg += L" (" + edudll::FormatByteSize(res->info.assetSize) + L")";
                 }
-                msg += L"\n\n今すぐ自動でダウンロードして更新しますか？\n"
-                       L"（※ config.ini と mods フォルダの中身は保持されます）";
-                int ans = MessageBoxW(hwnd, msg.c_str(), L"EducationDLL - アップデート", MB_YESNO | MB_ICONINFORMATION);
+                updMsg += L"\n\n今すぐ自動でダウンロードして更新しますか？\n"
+                          L"（※ config.ini と mods フォルダの中身は保持されます）";
+                int ans = MessageBoxW(hwnd, updMsg.c_str(), L"EducationDLL - アップデート", MB_YESNO | MB_ICONINFORMATION);
                 if (ans == IDYES) {
                     StartSelfUpdateDownload(res->info);
                 }
