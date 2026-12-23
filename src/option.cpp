@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <dwmapi.h>
 #include <gdiplus.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -36,7 +37,7 @@ constexpr const wchar_t* kDisabledSuffix = L".disabled";
 constexpr const wchar_t* kLocalManifestName = L"mods_manifest.json";
 constexpr const wchar_t* kDefaultManifestUrl =
     L"https://raw.githubusercontent.com/naoano0415/EducationDLL/main/mods_manifest.json";
-constexpr const wchar_t* kEduDllVersion = L"1.2.0";
+constexpr const wchar_t* kEduDllVersion = L"1.3.0";
 constexpr const wchar_t* kEduDllRepo = L"naoano0415/EducationDLL";
 
 // Custom window messages for async background operations
@@ -45,27 +46,168 @@ constexpr UINT WM_APP_DOWNLOAD_DONE = WM_APP + 11;
 constexpr UINT WM_APP_MANIFEST_DONE = WM_APP + 12;
 constexpr UINT WM_APP_SELF_UPDATE_CHECK_DONE = WM_APP + 13;
 constexpr UINT WM_APP_SELF_UPDATE_DL_DONE = WM_APP + 14;
+constexpr UINT WM_APP_SELF_UPDATE_PROGRESS = WM_APP + 15;
 
-// Color Palette
-namespace Palette {
-    constexpr COLORREF Bg          = RGB(241, 245, 249); // Slate 100
-    constexpr COLORREF Surface     = RGB(255, 255, 255); // White
-    constexpr COLORREF Border      = RGB(203, 213, 225); // Slate 300
-    constexpr COLORREF BorderSoft  = RGB(226, 232, 240); // Slate 200
-    constexpr COLORREF TextPrimary = RGB(15, 23, 42);    // Slate 900
-    constexpr COLORREF TextBody    = RGB(51, 65, 85);    // Slate 700
-    constexpr COLORREF TextMuted   = RGB(100, 116, 139); // Slate 500
-    constexpr COLORREF Primary     = RGB(37, 99, 235);   // Blue 600
-    constexpr COLORREF PrimaryHov  = RGB(29, 78, 216);   // Blue 700
-    constexpr COLORREF Launch      = RGB(22, 163, 74);   // Green 600
-    constexpr COLORREF LaunchHov   = RGB(21, 128, 61);   // Green 700
-    constexpr COLORREF Danger      = RGB(220, 38, 38);   // Red 600
-    constexpr COLORREF Amber       = RGB(217, 119, 6);   // Amber 600
-    constexpr COLORREF AmberBg     = RGB(254, 243, 199); // Amber 100
-    constexpr COLORREF GreenBg     = RGB(220, 252, 231); // Green 100
-    constexpr COLORREF BlueBg      = RGB(219, 234, 254); // Blue 100
-    constexpr COLORREF GrayBg      = RGB(226, 232, 240); // Slate 200
-    constexpr COLORREF DisabledBtn = RGB(203, 213, 225); // Slate 300
+// Theme system (Light / Dark / System)
+enum class ThemeMode {
+    System = 0,
+    Dark = 1,
+    Light = 2,
+};
+
+struct ThemeColors {
+    bool isDark = false;
+    COLORREF bg = 0;
+    COLORREF toolbar = 0;
+    COLORREF surface = 0;
+    COLORREF controlBg = 0;
+    COLORREF controlHover = 0;
+    COLORREF controlPress = 0;
+    COLORREF listBg = 0;
+    COLORREF border = 0;
+    COLORREF borderSoft = 0;
+    COLORREF textPrimary = 0;
+    COLORREF textBody = 0;
+    COLORREF textMuted = 0;
+    COLORREF primary = 0;
+    COLORREF primaryHov = 0;
+    COLORREF launch = 0;
+    COLORREF launchHov = 0;
+    COLORREF danger = 0;
+    COLORREF dangerBg = 0;
+    COLORREF amber = 0;
+    COLORREF amberBg = 0;
+    COLORREF greenBg = 0;
+    COLORREF greenFg = 0;
+    COLORREF blueBg = 0;
+    COLORREF blueFg = 0;
+    COLORREF grayBg = 0;
+    COLORREF disabledBtn = 0;
+    COLORREF infoWarnFg = 0;
+    COLORREF infoTipFg = 0;
+    COLORREF infoNoteFg = 0;
+};
+
+ThemeColors MakeLightTheme() {
+    ThemeColors c{};
+    c.isDark       = false;
+    c.bg           = RGB(241, 245, 249); // Slate 100
+    c.toolbar      = RGB(255, 255, 255); // White
+    c.surface      = RGB(255, 255, 255); // White
+    c.controlBg    = RGB(248, 250, 252); // Slate 50
+    c.controlHover = RGB(241, 245, 249); // Slate 100
+    c.controlPress = RGB(226, 232, 240); // Slate 200
+    c.listBg       = RGB(255, 255, 255); // White
+    c.border       = RGB(203, 213, 225); // Slate 300
+    c.borderSoft   = RGB(226, 232, 240); // Slate 200
+    c.textPrimary  = RGB(15, 23, 42);    // Slate 900
+    c.textBody     = RGB(51, 65, 85);    // Slate 700
+    c.textMuted    = RGB(100, 116, 139); // Slate 500
+    c.primary      = RGB(37, 99, 235);   // Blue 600
+    c.primaryHov   = RGB(29, 78, 216);   // Blue 700
+    c.launch       = RGB(22, 163, 74);   // Green 600
+    c.launchHov    = RGB(21, 128, 61);   // Green 700
+    c.danger       = RGB(220, 38, 38);   // Red 600
+    c.dangerBg     = RGB(254, 226, 226); // Red 100
+    c.amber        = RGB(217, 119, 6);   // Amber 600
+    c.amberBg      = RGB(254, 243, 199); // Amber 100
+    c.greenBg      = RGB(220, 252, 231); // Green 100
+    c.greenFg      = RGB(21, 128, 61);   // Green 700
+    c.blueBg       = RGB(219, 234, 254); // Blue 100
+    c.blueFg       = RGB(29, 78, 216);   // Blue 700
+    c.grayBg       = RGB(226, 232, 240); // Slate 200
+    c.disabledBtn  = RGB(203, 213, 225); // Slate 300
+    c.infoWarnFg   = RGB(146, 64, 14);
+    c.infoTipFg    = RGB(22, 101, 52);
+    c.infoNoteFg   = RGB(30, 64, 175);
+    return c;
+}
+
+ThemeColors MakeDarkTheme() {
+    ThemeColors c{};
+    c.isDark       = true;
+    c.bg           = RGB(15, 23, 42);    // Slate 900
+    c.toolbar      = RGB(20, 30, 48);    // Deep Slate
+    c.surface      = RGB(30, 41, 59);    // Slate 800
+    c.controlBg    = RGB(39, 52, 73);    // Slate 750
+    c.controlHover = RGB(51, 65, 85);    // Slate 700
+    c.controlPress = RGB(71, 85, 105);   // Slate 600
+    c.listBg       = RGB(22, 31, 48);    // Dark List
+    c.border       = RGB(51, 65, 85);    // Slate 700
+    c.borderSoft   = RGB(40, 52, 71);    // Subtle Divider
+    c.textPrimary  = RGB(248, 250, 252); // Slate 50
+    c.textBody     = RGB(203, 213, 225); // Slate 300
+    c.textMuted    = RGB(148, 163, 184); // Slate 400
+    c.primary      = RGB(59, 130, 246);  // Blue 500
+    c.primaryHov   = RGB(37, 99, 235);   // Blue 600
+    c.launch       = RGB(34, 197, 94);   // Green 500
+    c.launchHov    = RGB(22, 163, 74);   // Green 600
+    c.danger       = RGB(248, 113, 113); // Red 400
+    c.dangerBg     = RGB(69, 26, 30);    // Deep Red
+    c.amber        = RGB(251, 191, 36);  // Amber 400
+    c.amberBg      = RGB(66, 44, 14);    // Deep Amber
+    c.greenBg      = RGB(20, 62, 42);    // Deep Green
+    c.greenFg      = RGB(74, 222, 128);  // Green 400
+    c.blueBg       = RGB(23, 46, 86);    // Deep Blue
+    c.blueFg       = RGB(147, 197, 253); // Blue 300
+    c.grayBg       = RGB(51, 65, 85);    // Slate 700
+    c.disabledBtn  = RGB(45, 55, 72);    // Muted Slate
+    c.infoWarnFg   = RGB(253, 224, 71);
+    c.infoTipFg    = RGB(134, 239, 172);
+    c.infoNoteFg   = RGB(147, 197, 253);
+    return c;
+}
+
+ThemeColors g_theme = MakeDarkTheme();
+
+bool IsSystemDarkModeEnabled() {
+    DWORD val = 1;
+    DWORD cb = sizeof(val);
+    if (RegGetValueW(
+            HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            L"AppsUseLightTheme",
+            RRF_RT_REG_DWORD,
+            nullptr,
+            &val,
+            &cb) == ERROR_SUCCESS) {
+        return (val == 0);
+    }
+    return true;
+}
+
+void ApplyWindowsDarkModePreference(bool dark) {
+    HMODULE hUx = LoadLibraryW(L"uxtheme.dll");
+    if (!hUx) return;
+    using SetPreferredAppModeFn = int(WINAPI*)(int);
+    using FlushMenuThemesFn = void(WINAPI*)();
+    auto setPreferred = reinterpret_cast<SetPreferredAppModeFn>(GetProcAddress(hUx, MAKEINTRESOURCEA(135)));
+    auto flushMenus = reinterpret_cast<FlushMenuThemesFn>(GetProcAddress(hUx, MAKEINTRESOURCEA(136)));
+    // PreferredAppMode: 1 = AllowDark, 2 = ForceDark, 3 = ForceLight
+    if (setPreferred) setPreferred(dark ? 2 : 3);
+    if (flushMenus) flushMenus();
+    FreeLibrary(hUx);
+}
+
+void ApplyDarkTitleBarAndScrollbars(HWND hwnd, bool dark) {
+    if (!hwnd) return;
+    BOOL useDark = dark ? TRUE : FALSE;
+    // Attribute 20 (Windows 10 2004+ / Windows 11), fallback to 19 (Windows 10 1903/1909)
+    if (FAILED(DwmSetWindowAttribute(hwnd, 20, &useDark, sizeof(useDark)))) {
+        DwmSetWindowAttribute(hwnd, 19, &useDark, sizeof(useDark));
+    }
+    HMODULE hUx = LoadLibraryW(L"uxtheme.dll");
+    if (hUx) {
+        using AllowDarkModeForWindowFn = BOOL(WINAPI*)(HWND, BOOL);
+        auto allowDark = reinterpret_cast<AllowDarkModeForWindowFn>(GetProcAddress(hUx, MAKEINTRESOURCEA(133)));
+        if (allowDark) allowDark(hwnd, useDark);
+        FreeLibrary(hUx);
+    }
+}
+
+void ApplyControlTheme(HWND hwnd, const wchar_t* darkClass, const wchar_t* lightClass) {
+    if (!hwnd) return;
+    SetWindowTheme(hwnd, g_theme.isDark ? darkClass : lightClass, nullptr);
 }
 
 enum class ActiveTab {
@@ -82,6 +224,7 @@ enum ControlId : int {
     IDC_BTN_LAUNCHER_CFG = 1005,
     IDC_BTN_LAUNCH_MC = 1006,
     IDC_BTN_CHECK_UPDATE = 1018,
+    IDC_BTN_THEME = 1019,
 
     // Tabs
     IDC_TAB_INSTALLED = 1008,
@@ -224,6 +367,11 @@ struct ModEntry {
     // Cross-reference with manifest
     int manifestIndex = -1;
     bool hasUpdate = false;
+
+    // Cached declarative config & crash-isolation status
+    std::vector<ConfigItem> cachedConfigItems;
+    bool configSchemaLoaded = false;
+    std::wstring probeError;
 
     bool SupportsApi() const {
         return hasGetInfo || hasRegisterConfig || hasOpenConfigWindow;
@@ -700,8 +848,438 @@ int WINAPI Values_GetKeybind(void* ctx, const wchar_t* key, int defaultVkCode) {
 }
 
 // ============================================================================
-// Safe Mod Discovery & Short-Lived DLL Invocation
+// Safe Mod Discovery & Out-of-Process Crash-Isolated DLL Invocation
 // ============================================================================
+
+namespace worker_ipc {
+
+void WriteU32(std::ofstream& f, uint32_t v) {
+    f.write(reinterpret_cast<const char*>(&v), sizeof(v));
+}
+
+void WriteI32(std::ofstream& f, int32_t v) {
+    f.write(reinterpret_cast<const char*>(&v), sizeof(v));
+}
+
+void WriteF64(std::ofstream& f, double v) {
+    f.write(reinterpret_cast<const char*>(&v), sizeof(v));
+}
+
+void WriteWStr(std::ofstream& f, const std::wstring& s) {
+    uint32_t len = static_cast<uint32_t>(s.size());
+    WriteU32(f, len);
+    if (len > 0) {
+        f.write(reinterpret_cast<const char*>(s.data()), static_cast<std::streamsize>(len * sizeof(wchar_t)));
+    }
+}
+
+bool ReadU32(std::ifstream& f, uint32_t& v) {
+    return static_cast<bool>(f.read(reinterpret_cast<char*>(&v), sizeof(v)));
+}
+
+bool ReadI32(std::ifstream& f, int32_t& v) {
+    return static_cast<bool>(f.read(reinterpret_cast<char*>(&v), sizeof(v)));
+}
+
+bool ReadF64(std::ifstream& f, double& v) {
+    return static_cast<bool>(f.read(reinterpret_cast<char*>(&v), sizeof(v)));
+}
+
+bool ReadWStr(std::ifstream& f, std::wstring& s) {
+    uint32_t len = 0;
+    if (!ReadU32(f, len) || len > 1024u * 1024u) return false;
+    s.resize(len);
+    if (len > 0) {
+        if (!f.read(reinterpret_cast<char*>(s.data()), static_cast<std::streamsize>(len * sizeof(wchar_t)))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::wstring MakeTempIpcPath(const wchar_t* tag) {
+    static std::atomic<uint32_t> s_seq{ 0 };
+    wchar_t tempDir[MAX_PATH * 2]{};
+    GetTempPathW(static_cast<DWORD>(_countof(tempDir)), tempDir);
+    uint32_t seq = ++s_seq;
+    return std::wstring(tempDir) + L"edudll_ipc_" + tag + L"_" +
+           std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(seq) + L".bin";
+}
+
+std::wstring GetSelfExePath() {
+    wchar_t buf[MAX_PATH * 4]{};
+    DWORD len = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(_countof(buf)));
+    if (len == 0 || len >= _countof(buf)) return {};
+    return std::wstring(buf, len);
+}
+
+bool RunSelfWorker(const std::wstring& args, DWORD timeoutMs, DWORD& outExitCode, bool& outTimedOut) {
+    outExitCode = 0xFFFFFFFFu;
+    outTimedOut = false;
+    std::wstring exe = GetSelfExePath();
+    if (exe.empty()) return false;
+
+    std::wstring cmdLine = L"\"" + exe + L"\" " + args;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(
+        exe.c_str(),
+        cmdLine.data(),
+        nullptr,
+        nullptr,
+        FALSE,
+        CREATE_NO_WINDOW,
+        nullptr,
+        nullptr,
+        &si,
+        &pi);
+    if (!ok) return false;
+
+    DWORD wait = WaitForSingleObject(pi.hProcess, timeoutMs);
+    if (wait == WAIT_OBJECT_0) {
+        GetExitCodeProcess(pi.hProcess, &outExitCode);
+    } else {
+        outTimedOut = true;
+        TerminateProcess(pi.hProcess, 0xDEAD0001u);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+} // namespace worker_ipc
+
+// Pure SEH wrappers (no C++ objects with destructors inside __try)
+HMODULE SehLoadLibraryW(const wchar_t* path, DWORD& outExceptionCode) {
+    outExceptionCode = 0;
+    __try {
+        return LoadLibraryW(path);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outExceptionCode = GetExceptionCode();
+        return nullptr;
+    }
+}
+
+int SehCallGetInfo(EduMod_GetInfoFn fn, EduModInfo* info, DWORD& outExceptionCode) {
+    outExceptionCode = 0;
+    __try {
+        return fn(info);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outExceptionCode = GetExceptionCode();
+        return 0;
+    }
+}
+
+int SehCallRegisterConfig(EduMod_RegisterConfigFn fn, const EduModConfigHost* host, void* ctx, DWORD& outExceptionCode) {
+    outExceptionCode = 0;
+    __try {
+        return fn(host, ctx);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outExceptionCode = GetExceptionCode();
+        return 0;
+    }
+}
+
+int SehCallSaveConfig(EduMod_SaveConfigFn fn, const EduModConfigValues* values, wchar_t* errBuf, int errCap, DWORD& outExceptionCode) {
+    outExceptionCode = 0;
+    __try {
+        return fn(values, errBuf, errCap);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outExceptionCode = GetExceptionCode();
+        return 0;
+    }
+}
+
+int SehCallResetConfig(EduMod_ResetConfigFn fn, wchar_t* errBuf, int errCap, DWORD& outExceptionCode) {
+    outExceptionCode = 0;
+    __try {
+        return fn(errBuf, errCap);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outExceptionCode = GetExceptionCode();
+        return 0;
+    }
+}
+
+int SehCallOnAction(EduMod_OnActionFn fn, const wchar_t* actionKey, HWND parentHwnd, wchar_t* msgBuf, int msgCap, DWORD& outExceptionCode) {
+    outExceptionCode = 0;
+    __try {
+        return fn(actionKey, parentHwnd, msgBuf, msgCap);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outExceptionCode = GetExceptionCode();
+        return 0;
+    }
+}
+
+int SehCallOpenConfigWindow(EduMod_OpenConfigWindowFn fn, HWND parentHwnd, const wchar_t* modsDir, DWORD& outExceptionCode) {
+    outExceptionCode = 0;
+    __try {
+        return fn(parentHwnd, modsDir);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        outExceptionCode = GetExceptionCode();
+        return 0;
+    }
+}
+
+std::wstring FormatExceptionCode(DWORD code) {
+    wchar_t buf[32]{};
+    std::swprintf(buf, _countof(buf), L"0x%08lX", code);
+    return buf;
+}
+
+int RunWorkerProbeMode(const std::wstring& dllPath, const std::wstring& modsDir, const std::wstring& outFile) {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+
+    DWORD exc = 0;
+    HMODULE hMod = SehLoadLibraryW(dllPath.c_str(), exc);
+    if (!hMod) {
+        std::ofstream f(outFile, std::ios::binary | std::ios::trunc);
+        if (f) {
+            worker_ipc::WriteU32(f, 0u); // failed
+            std::wstring err = exc ? (L"DLL 読み込み中に例外が発生しました (" + FormatExceptionCode(exc) + L")")
+                                   : (L"DLL の読み込みに失敗しました (error=" + std::to_wstring(GetLastError()) + L")");
+            worker_ipc::WriteWStr(f, err);
+        }
+        ExitProcess(0);
+    }
+
+    bool hasApiInfo = false;
+    EduModInfo info{};
+    info.structSize = sizeof(EduModInfo);
+    info.apiVersion = EDUMOD_API_VERSION;
+
+    std::wstring probeErr;
+    auto getInfo = reinterpret_cast<EduMod_GetInfoFn>(GetProcAddress(hMod, EDUMOD_SYM_GET_INFO));
+    if (getInfo) {
+        DWORD infoExc = 0;
+        if (SehCallGetInfo(getInfo, &info, infoExc) != 0) {
+            hasApiInfo = true;
+        } else if (infoExc != 0) {
+            probeErr = L"EduMod_GetInfo で例外が発生しました (" + FormatExceptionCode(infoExc) + L")";
+        }
+    }
+
+    bool hasConfig = false;
+    ConfigCollector collector;
+    auto regFn = reinterpret_cast<EduMod_RegisterConfigFn>(GetProcAddress(hMod, EDUMOD_SYM_REGISTER_CONFIG));
+    if (regFn) {
+        EduModConfigHost host{};
+        host.structSize = sizeof(EduModConfigHost);
+        host.apiVersion = 1u;
+        host.addCategory = Host_AddCategory;
+        host.addBool = Host_AddBool;
+        host.addInt = Host_AddInt;
+        host.addFloat = Host_AddFloat;
+        host.addString = Host_AddString;
+        host.addChoice = Host_AddChoice;
+        host.addFilePath = Host_AddFilePath;
+        host.addButton = Host_AddButton;
+        host.addIntSlider = Host_AddIntSlider;
+        host.addFloatSlider = Host_AddFloatSlider;
+        host.addColor = Host_AddColor;
+        host.addKeybind = Host_AddKeybind;
+        host.addMultiline = Host_AddMultiline;
+        host.addInfoText = Host_AddInfoText;
+        host.addSeparator = Host_AddSeparator;
+
+        DWORD regExc = 0;
+        if (SehCallRegisterConfig(regFn, &host, &collector, regExc) != 0) {
+            hasConfig = true;
+        } else if (regExc != 0) {
+            if (!probeErr.empty()) probeErr += L" / ";
+            probeErr += L"EduMod_RegisterConfig で例外が発生しました (" + FormatExceptionCode(regExc) + L")";
+        }
+    }
+
+    (void)modsDir;
+    {
+        std::ofstream f(outFile, std::ios::binary | std::ios::trunc);
+        if (f) {
+            worker_ipc::WriteU32(f, 1u); // ok
+            worker_ipc::WriteWStr(f, probeErr);
+            worker_ipc::WriteU32(f, hasApiInfo ? 1u : 0u);
+            if (hasApiInfo) {
+                worker_ipc::WriteWStr(f, info.id);
+                worker_ipc::WriteWStr(f, info.name);
+                worker_ipc::WriteWStr(f, info.version);
+                worker_ipc::WriteWStr(f, info.author);
+                worker_ipc::WriteWStr(f, info.description);
+                worker_ipc::WriteWStr(f, info.homepage);
+                worker_ipc::WriteWStr(f, info.iconPath);
+                worker_ipc::WriteU32(f, info.flags);
+            }
+            worker_ipc::WriteU32(f, hasConfig ? 1u : 0u);
+            worker_ipc::WriteU32(f, static_cast<uint32_t>(collector.items.size()));
+            for (const auto& it : collector.items) {
+                worker_ipc::WriteU32(f, static_cast<uint32_t>(it.type));
+                worker_ipc::WriteWStr(f, it.key);
+                worker_ipc::WriteWStr(f, it.label);
+                worker_ipc::WriteWStr(f, it.description);
+                worker_ipc::WriteU32(f, it.boolVal ? 1u : 0u);
+                worker_ipc::WriteI32(f, it.intVal);
+                worker_ipc::WriteI32(f, it.intMin);
+                worker_ipc::WriteI32(f, it.intMax);
+                worker_ipc::WriteI32(f, it.intStep);
+                worker_ipc::WriteF64(f, it.floatVal);
+                worker_ipc::WriteF64(f, it.floatMin);
+                worker_ipc::WriteF64(f, it.floatMax);
+                worker_ipc::WriteF64(f, it.floatStep);
+                worker_ipc::WriteWStr(f, it.strVal);
+                worker_ipc::WriteI32(f, it.maxLen);
+                worker_ipc::WriteI32(f, it.heightLines);
+                worker_ipc::WriteU32(f, static_cast<uint32_t>(it.choices.size()));
+                for (const auto& ch : it.choices) worker_ipc::WriteWStr(f, ch);
+                worker_ipc::WriteI32(f, it.choiceIndex);
+                worker_ipc::WriteWStr(f, it.fileFilter);
+                worker_ipc::WriteU32(f, it.isFolder ? 1u : 0u);
+                worker_ipc::WriteWStr(f, it.buttonText);
+                worker_ipc::WriteU32(f, it.colorVal);
+                worker_ipc::WriteU32(f, it.colorIncludeAlpha ? 1u : 0u);
+                worker_ipc::WriteI32(f, it.vkCode);
+                worker_ipc::WriteI32(f, it.infoStyle);
+            }
+            f.flush();
+        }
+    }
+
+    // Intentionally exit without FreeLibrary so buggy DLL unload handlers cannot crash the worker.
+    ExitProcess(0);
+}
+
+int RunWorkerSaveMode(const std::wstring& dllPath, const std::wstring& inFile, const std::wstring& outFile) {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+
+    ValueStore store;
+    {
+        std::ifstream f(inFile, std::ios::binary);
+        if (!f) ExitProcess(2);
+        uint32_t n = 0;
+        if (worker_ipc::ReadU32(f, n)) {
+            for (uint32_t i = 0; i < n; ++i) {
+                std::wstring k; uint32_t v = 0;
+                if (worker_ipc::ReadWStr(f, k) && worker_ipc::ReadU32(f, v)) store.bools[k] = (v != 0);
+            }
+        }
+        if (worker_ipc::ReadU32(f, n)) {
+            for (uint32_t i = 0; i < n; ++i) {
+                std::wstring k; int32_t v = 0;
+                if (worker_ipc::ReadWStr(f, k) && worker_ipc::ReadI32(f, v)) store.ints[k] = v;
+            }
+        }
+        if (worker_ipc::ReadU32(f, n)) {
+            for (uint32_t i = 0; i < n; ++i) {
+                std::wstring k; double v = 0.0;
+                if (worker_ipc::ReadWStr(f, k) && worker_ipc::ReadF64(f, v)) store.floats[k] = v;
+            }
+        }
+        if (worker_ipc::ReadU32(f, n)) {
+            for (uint32_t i = 0; i < n; ++i) {
+                std::wstring k, v;
+                if (worker_ipc::ReadWStr(f, k) && worker_ipc::ReadWStr(f, v)) store.strings[k] = v;
+            }
+        }
+        if (worker_ipc::ReadU32(f, n)) {
+            for (uint32_t i = 0; i < n; ++i) {
+                std::wstring k; int32_t v = 0;
+                if (worker_ipc::ReadWStr(f, k) && worker_ipc::ReadI32(f, v)) store.choices[k] = v;
+            }
+        }
+        if (worker_ipc::ReadU32(f, n)) {
+            for (uint32_t i = 0; i < n; ++i) {
+                std::wstring k; uint32_t v = 0;
+                if (worker_ipc::ReadWStr(f, k) && worker_ipc::ReadU32(f, v)) store.colors[k] = v;
+            }
+        }
+        if (worker_ipc::ReadU32(f, n)) {
+            for (uint32_t i = 0; i < n; ++i) {
+                std::wstring k; int32_t v = 0;
+                if (worker_ipc::ReadWStr(f, k) && worker_ipc::ReadI32(f, v)) store.keybinds[k] = v;
+            }
+        }
+    }
+
+    bool ok = false;
+    std::wstring errMsg;
+    DWORD exc = 0;
+    HMODULE hMod = SehLoadLibraryW(dllPath.c_str(), exc);
+    if (!hMod) {
+        errMsg = exc ? (L"DLL 読み込み中に例外が発生しました (" + FormatExceptionCode(exc) + L")")
+                     : (L"DLL の読み込みに失敗しました (error=" + std::to_wstring(GetLastError()) + L")");
+    } else {
+        auto saveFn = reinterpret_cast<EduMod_SaveConfigFn>(GetProcAddress(hMod, EDUMOD_SYM_SAVE_CONFIG));
+        if (saveFn) {
+            EduModConfigValues values{};
+            values.structSize = sizeof(EduModConfigValues);
+            values.apiVersion = 1u;
+            values.ctx = &store;
+            values.getBool = Values_GetBool;
+            values.getInt = Values_GetInt;
+            values.getFloat = Values_GetFloat;
+            values.getString = Values_GetString;
+            values.getChoice = Values_GetChoice;
+            values.getColor = Values_GetColor;
+            values.getKeybind = Values_GetKeybind;
+
+            wchar_t errBuf[512]{};
+            DWORD saveExc = 0;
+            ok = (SehCallSaveConfig(saveFn, &values, errBuf, static_cast<int>(_countof(errBuf)), saveExc) != 0);
+            if (!ok) {
+                if (saveExc != 0) errMsg = L"EduMod_SaveConfig で例外が発生しました (" + FormatExceptionCode(saveExc) + L")";
+                else errMsg = errBuf[0] ? std::wstring(errBuf) : L"設定の保存に失敗しました。";
+            }
+        } else {
+            errMsg = L"EduMod_SaveConfig が見つかりませんでした。";
+        }
+    }
+
+    {
+        std::ofstream f(outFile, std::ios::binary | std::ios::trunc);
+        if (f) {
+            worker_ipc::WriteU32(f, ok ? 1u : 0u);
+            worker_ipc::WriteWStr(f, errMsg);
+            f.flush();
+        }
+    }
+    ExitProcess(0);
+}
+
+int RunWorkerResetMode(const std::wstring& dllPath, const std::wstring& outFile) {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+
+    bool ok = false;
+    std::wstring errMsg;
+    DWORD exc = 0;
+    HMODULE hMod = SehLoadLibraryW(dllPath.c_str(), exc);
+    if (!hMod) {
+        errMsg = exc ? (L"DLL 読み込み中に例外が発生しました (" + FormatExceptionCode(exc) + L")")
+                     : (L"DLL の読み込みに失敗しました (error=" + std::to_wstring(GetLastError()) + L")");
+    } else {
+        auto resetFn = reinterpret_cast<EduMod_ResetConfigFn>(GetProcAddress(hMod, EDUMOD_SYM_RESET_CONFIG));
+        if (resetFn) {
+            wchar_t errBuf[512]{};
+            DWORD resetExc = 0;
+            ok = (SehCallResetConfig(resetFn, errBuf, static_cast<int>(_countof(errBuf)), resetExc) != 0);
+            if (!ok) {
+                if (resetExc != 0) errMsg = L"EduMod_ResetConfig で例外が発生しました (" + FormatExceptionCode(resetExc) + L")";
+                else if (errBuf[0]) errMsg = errBuf;
+            }
+        } else {
+            errMsg = L"EduMod_ResetConfig が見つかりませんでした。";
+        }
+    }
+
+    {
+        std::ofstream f(outFile, std::ios::binary | std::ios::trunc);
+        if (f) {
+            worker_ipc::WriteU32(f, ok ? 1u : 0u);
+            worker_ipc::WriteWStr(f, errMsg);
+            f.flush();
+        }
+    }
+    ExitProcess(0);
+}
 
 void ProbeModExports(ModEntry& mod) {
     HMODULE hProbe = LoadLibraryExW(mod.filePath.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
@@ -719,28 +1297,76 @@ void ProbeModExports(ModEntry& mod) {
 }
 
 void QueryModInfo(ModEntry& mod, const std::wstring& modsDir) {
-    if (!mod.hasGetInfo) return;
+    mod.probeError.clear();
+    mod.cachedConfigItems.clear();
+    mod.configSchemaLoaded = false;
 
-    HMODULE hMod = LoadLibraryW(mod.filePath.c_str());
-    if (!hMod) return;
+    if (!mod.hasGetInfo && !mod.hasRegisterConfig) return;
 
-    auto getInfo = reinterpret_cast<EduMod_GetInfoFn>(GetProcAddress(hMod, EDUMOD_SYM_GET_INFO));
-    if (getInfo) {
-        EduModInfo info{};
-        info.structSize = sizeof(EduModInfo);
-        info.apiVersion = EDUMOD_API_VERSION;
-        if (getInfo(&info) != 0) {
+    std::wstring outFile = worker_ipc::MakeTempIpcPath(L"probe");
+    std::wstring args = L"--worker-probe \"" + mod.filePath + L"\" \"" + modsDir + L"\" \"" + outFile + L"\"";
+    DWORD exitCode = 0;
+    bool timedOut = false;
+    bool launched = worker_ipc::RunSelfWorker(args, 5000, exitCode, timedOut);
+
+    if (!launched) {
+        mod.probeError = L"隔離ワーカープロセスの起動に失敗しました。";
+        DeleteFileW(outFile.c_str());
+        return;
+    }
+    if (timedOut) {
+        mod.probeError = L"この Mod DLL の読み込みがタイムアウトしました（DllMain でブロックしている可能性があります）。";
+        DeleteFileW(outFile.c_str());
+        return;
+    }
+    if (exitCode != 0) {
+        mod.probeError = L"この Mod DLL の読み込み中にクラッシュを検出しました (コード: " + FormatExceptionCode(exitCode) +
+                         L")。\noption.exe は保護されたため安全に続行しています。";
+        DeleteFileW(outFile.c_str());
+        return;
+    }
+
+    std::ifstream f(outFile, std::ios::binary);
+    if (!f) {
+        mod.probeError = L"Mod 情報の読み取り結果ファイルが見つかりませんでした。";
+        DeleteFileW(outFile.c_str());
+        return;
+    }
+
+    uint32_t okFlag = 0;
+    if (!worker_ipc::ReadU32(f, okFlag) || okFlag == 0) {
+        std::wstring err;
+        worker_ipc::ReadWStr(f, err);
+        mod.probeError = err.empty() ? L"Mod DLL の読み込みに失敗しました。" : err;
+        f.close();
+        DeleteFileW(outFile.c_str());
+        return;
+    }
+
+    worker_ipc::ReadWStr(f, mod.probeError);
+
+    uint32_t hasApiInfo = 0;
+    if (worker_ipc::ReadU32(f, hasApiInfo) && hasApiInfo != 0) {
+        std::wstring id, name, ver, author, desc, hp, icon;
+        uint32_t flags = 0;
+        if (worker_ipc::ReadWStr(f, id) &&
+            worker_ipc::ReadWStr(f, name) &&
+            worker_ipc::ReadWStr(f, ver) &&
+            worker_ipc::ReadWStr(f, author) &&
+            worker_ipc::ReadWStr(f, desc) &&
+            worker_ipc::ReadWStr(f, hp) &&
+            worker_ipc::ReadWStr(f, icon) &&
+            worker_ipc::ReadU32(f, flags)) {
             mod.hasApiInfo = true;
-            if (info.id[0]) mod.id = info.id;
-            if (info.name[0]) mod.name = info.name;
-            if (info.version[0]) mod.version = info.version;
-            if (info.author[0]) mod.author = info.author;
-            if (info.description[0]) mod.description = info.description;
-            if (info.homepage[0]) mod.homepage = info.homepage;
-            mod.flags = info.flags;
-            if (info.iconPath[0]) {
-                std::wstring raw = info.iconPath;
-                std::wstring candidate = IsAbsolutePath(raw) ? raw : (modsDir + L"\\" + raw);
+            if (!id.empty()) mod.id = id;
+            if (!name.empty()) mod.name = name;
+            if (!ver.empty()) mod.version = ver;
+            if (!author.empty()) mod.author = author;
+            if (!desc.empty()) mod.description = desc;
+            if (!hp.empty()) mod.homepage = hp;
+            mod.flags = flags;
+            if (!icon.empty()) {
+                std::wstring candidate = IsAbsolutePath(icon) ? icon : (modsDir + L"\\" + icon);
                 if (FileExists(candidate)) {
                     mod.iconPath = candidate;
                 }
@@ -748,47 +1374,61 @@ void QueryModInfo(ModEntry& mod, const std::wstring& modsDir) {
         }
     }
 
-    FreeLibrary(hMod);
+    uint32_t hasConfig = 0;
+    uint32_t itemCount = 0;
+    if (worker_ipc::ReadU32(f, hasConfig) && worker_ipc::ReadU32(f, itemCount) && itemCount <= 2048u) {
+        mod.configSchemaLoaded = (hasConfig != 0);
+        for (uint32_t i = 0; i < itemCount; ++i) {
+            ConfigItem it;
+            uint32_t typeVal = 0, bVal = 0, chCount = 0, folderVal = 0, colAlpha = 0;
+            if (!worker_ipc::ReadU32(f, typeVal)) break;
+            it.type = static_cast<ConfigItemType>(typeVal);
+            worker_ipc::ReadWStr(f, it.key);
+            worker_ipc::ReadWStr(f, it.label);
+            worker_ipc::ReadWStr(f, it.description);
+            worker_ipc::ReadU32(f, bVal); it.boolVal = (bVal != 0);
+            worker_ipc::ReadI32(f, it.intVal);
+            worker_ipc::ReadI32(f, it.intMin);
+            worker_ipc::ReadI32(f, it.intMax);
+            worker_ipc::ReadI32(f, it.intStep);
+            worker_ipc::ReadF64(f, it.floatVal);
+            worker_ipc::ReadF64(f, it.floatMin);
+            worker_ipc::ReadF64(f, it.floatMax);
+            worker_ipc::ReadF64(f, it.floatStep);
+            worker_ipc::ReadWStr(f, it.strVal);
+            worker_ipc::ReadI32(f, it.maxLen);
+            worker_ipc::ReadI32(f, it.heightLines);
+            worker_ipc::ReadU32(f, chCount);
+            if (chCount <= 512u) {
+                for (uint32_t ci = 0; ci < chCount; ++ci) {
+                    std::wstring ch;
+                    if (worker_ipc::ReadWStr(f, ch)) it.choices.push_back(std::move(ch));
+                }
+            }
+            worker_ipc::ReadI32(f, it.choiceIndex);
+            worker_ipc::ReadWStr(f, it.fileFilter);
+            worker_ipc::ReadU32(f, folderVal); it.isFolder = (folderVal != 0);
+            worker_ipc::ReadWStr(f, it.buttonText);
+            worker_ipc::ReadU32(f, it.colorVal);
+            worker_ipc::ReadU32(f, colAlpha); it.colorIncludeAlpha = (colAlpha != 0);
+            worker_ipc::ReadI32(f, it.vkCode);
+            worker_ipc::ReadI32(f, it.infoStyle);
+            mod.cachedConfigItems.push_back(std::move(it));
+        }
+    }
+
+    f.close();
+    DeleteFileW(outFile.c_str());
 }
 
 bool LoadModConfigSchema(const ModEntry& mod, std::vector<ConfigItem>& outItems) {
     outItems.clear();
     if (!mod.hasRegisterConfig) return false;
-
-    HMODULE hMod = LoadLibraryW(mod.filePath.c_str());
-    if (!hMod) return false;
-
-    bool ok = false;
-    auto regFn = reinterpret_cast<EduMod_RegisterConfigFn>(GetProcAddress(hMod, EDUMOD_SYM_REGISTER_CONFIG));
-    if (regFn) {
-        ConfigCollector collector;
-        EduModConfigHost host{};
-        host.structSize = sizeof(EduModConfigHost);
-        host.apiVersion = 1u; // Keep v1 DLL compatibility; v2 DLLs feature-detect via structSize
-        host.addCategory = Host_AddCategory;
-        host.addBool = Host_AddBool;
-        host.addInt = Host_AddInt;
-        host.addFloat = Host_AddFloat;
-        host.addString = Host_AddString;
-        host.addChoice = Host_AddChoice;
-        host.addFilePath = Host_AddFilePath;
-        host.addButton = Host_AddButton;
-        host.addIntSlider = Host_AddIntSlider;
-        host.addFloatSlider = Host_AddFloatSlider;
-        host.addColor = Host_AddColor;
-        host.addKeybind = Host_AddKeybind;
-        host.addMultiline = Host_AddMultiline;
-        host.addInfoText = Host_AddInfoText;
-        host.addSeparator = Host_AddSeparator;
-
-        if (regFn(&host, &collector) != 0) {
-            outItems = std::move(collector.items);
-            ok = true;
-        }
+    if (mod.configSchemaLoaded) {
+        outItems = mod.cachedConfigItems;
+        return true;
     }
-
-    FreeLibrary(hMod);
-    return ok;
+    return false;
 }
 
 bool SaveModConfigValues(const ModEntry& mod, ValueStore& store, std::wstring& outErr) {
@@ -797,52 +1437,81 @@ bool SaveModConfigValues(const ModEntry& mod, ValueStore& store, std::wstring& o
         return false;
     }
 
-    HMODULE hMod = LoadLibraryW(mod.filePath.c_str());
-    if (!hMod) {
-        outErr = L"DLL の読み込みに失敗しました (error=" + std::to_wstring(GetLastError()) + L")";
+    std::wstring inFile = worker_ipc::MakeTempIpcPath(L"save_in");
+    std::wstring outFile = worker_ipc::MakeTempIpcPath(L"save_out");
+
+    {
+        std::ofstream f(inFile, std::ios::binary | std::ios::trunc);
+        if (!f) {
+            outErr = L"一時設定ファイルの作成に失敗しました。";
+            return false;
+        }
+        worker_ipc::WriteU32(f, static_cast<uint32_t>(store.bools.size()));
+        for (const auto& kv : store.bools) { worker_ipc::WriteWStr(f, kv.first); worker_ipc::WriteU32(f, kv.second ? 1u : 0u); }
+        worker_ipc::WriteU32(f, static_cast<uint32_t>(store.ints.size()));
+        for (const auto& kv : store.ints) { worker_ipc::WriteWStr(f, kv.first); worker_ipc::WriteI32(f, kv.second); }
+        worker_ipc::WriteU32(f, static_cast<uint32_t>(store.floats.size()));
+        for (const auto& kv : store.floats) { worker_ipc::WriteWStr(f, kv.first); worker_ipc::WriteF64(f, kv.second); }
+        worker_ipc::WriteU32(f, static_cast<uint32_t>(store.strings.size()));
+        for (const auto& kv : store.strings) { worker_ipc::WriteWStr(f, kv.first); worker_ipc::WriteWStr(f, kv.second); }
+        worker_ipc::WriteU32(f, static_cast<uint32_t>(store.choices.size()));
+        for (const auto& kv : store.choices) { worker_ipc::WriteWStr(f, kv.first); worker_ipc::WriteI32(f, kv.second); }
+        worker_ipc::WriteU32(f, static_cast<uint32_t>(store.colors.size()));
+        for (const auto& kv : store.colors) { worker_ipc::WriteWStr(f, kv.first); worker_ipc::WriteU32(f, kv.second); }
+        worker_ipc::WriteU32(f, static_cast<uint32_t>(store.keybinds.size()));
+        for (const auto& kv : store.keybinds) { worker_ipc::WriteWStr(f, kv.first); worker_ipc::WriteI32(f, kv.second); }
+        f.flush();
+    }
+
+    std::wstring args = L"--worker-save \"" + mod.filePath + L"\" \"" + inFile + L"\" \"" + outFile + L"\"";
+    DWORD exitCode = 0;
+    bool timedOut = false;
+    bool launched = worker_ipc::RunSelfWorker(args, 8000, exitCode, timedOut);
+    DeleteFileW(inFile.c_str());
+
+    if (!launched || timedOut || exitCode != 0) {
+        DeleteFileW(outFile.c_str());
+        outErr = timedOut ? L"設定保存ワーカーがタイムアウトしました。"
+                          : (L"設定保存中に Mod DLL がクラッシュしました (コード: " + FormatExceptionCode(exitCode) + L")");
         return false;
     }
 
     bool ok = false;
-    auto saveFn = reinterpret_cast<EduMod_SaveConfigFn>(GetProcAddress(hMod, EDUMOD_SYM_SAVE_CONFIG));
-    if (saveFn) {
-        EduModConfigValues values{};
-        values.structSize = sizeof(EduModConfigValues);
-        values.apiVersion = 1u; // Keep v1 DLL compatibility; v2 DLLs feature-detect via structSize
-        values.ctx = &store;
-        values.getBool = Values_GetBool;
-        values.getInt = Values_GetInt;
-        values.getFloat = Values_GetFloat;
-        values.getString = Values_GetString;
-        values.getChoice = Values_GetChoice;
-        values.getColor = Values_GetColor;
-        values.getKeybind = Values_GetKeybind;
-
-        wchar_t errBuf[512]{};
-        ok = (saveFn(&values, errBuf, static_cast<int>(_countof(errBuf))) != 0);
-        if (!ok) {
-            outErr = errBuf[0] ? std::wstring(errBuf) : L"設定の保存に失敗しました。";
+    {
+        std::ifstream f(outFile, std::ios::binary);
+        uint32_t okFlag = 0;
+        if (f && worker_ipc::ReadU32(f, okFlag)) {
+            ok = (okFlag != 0);
+            worker_ipc::ReadWStr(f, outErr);
+        } else {
+            outErr = L"保存結果の読み取りに失敗しました。";
         }
-    } else {
-        outErr = L"EduMod_SaveConfig が見つかりませんでした。";
     }
-
-    FreeLibrary(hMod);
+    DeleteFileW(outFile.c_str());
     return ok;
 }
 
 bool InvokeModAction(const ModEntry& mod, const std::wstring& actionKey, HWND parentHwnd, std::wstring& outMsg) {
     if (!mod.hasOnAction) return false;
 
-    HMODULE hMod = LoadLibraryW(mod.filePath.c_str());
-    if (!hMod) return false;
+    DWORD exc = 0;
+    HMODULE hMod = SehLoadLibraryW(mod.filePath.c_str(), exc);
+    if (!hMod) {
+        if (exc != 0) outMsg = L"Mod DLL の読み込み中に例外が発生しました (" + FormatExceptionCode(exc) + L")";
+        return false;
+    }
 
     bool ok = false;
     auto actFn = reinterpret_cast<EduMod_OnActionFn>(GetProcAddress(hMod, EDUMOD_SYM_ON_ACTION));
     if (actFn) {
         wchar_t msgBuf[512]{};
-        ok = (actFn(actionKey.c_str(), parentHwnd, msgBuf, static_cast<int>(_countof(msgBuf))) != 0);
-        if (msgBuf[0]) outMsg = msgBuf;
+        DWORD actExc = 0;
+        ok = (SehCallOnAction(actFn, actionKey.c_str(), parentHwnd, msgBuf, static_cast<int>(_countof(msgBuf)), actExc) != 0);
+        if (actExc != 0) {
+            outMsg = L"アクション実行中に例外が発生しました (" + FormatExceptionCode(actExc) + L")";
+        } else if (msgBuf[0]) {
+            outMsg = msgBuf;
+        }
     }
 
     FreeLibrary(hMod);
@@ -852,31 +1521,44 @@ bool InvokeModAction(const ModEntry& mod, const std::wstring& actionKey, HWND pa
 bool InvokeModReset(const ModEntry& mod, std::wstring& outErr) {
     if (!mod.hasResetConfig) return false;
 
-    HMODULE hMod = LoadLibraryW(mod.filePath.c_str());
-    if (!hMod) return false;
+    std::wstring outFile = worker_ipc::MakeTempIpcPath(L"reset");
+    std::wstring args = L"--worker-reset \"" + mod.filePath + L"\" \"" + outFile + L"\"";
+    DWORD exitCode = 0;
+    bool timedOut = false;
+    bool launched = worker_ipc::RunSelfWorker(args, 8000, exitCode, timedOut);
 
-    bool ok = false;
-    auto resetFn = reinterpret_cast<EduMod_ResetConfigFn>(GetProcAddress(hMod, EDUMOD_SYM_RESET_CONFIG));
-    if (resetFn) {
-        wchar_t errBuf[512]{};
-        ok = (resetFn(errBuf, static_cast<int>(_countof(errBuf))) != 0);
-        if (!ok && errBuf[0]) outErr = errBuf;
+    if (!launched || timedOut || exitCode != 0) {
+        DeleteFileW(outFile.c_str());
+        outErr = timedOut ? L"初期化ワーカーがタイムアウトしました。"
+                          : (L"初期化中に Mod DLL がクラッシュしました (コード: " + FormatExceptionCode(exitCode) + L")");
+        return false;
     }
 
-    FreeLibrary(hMod);
+    bool ok = false;
+    {
+        std::ifstream f(outFile, std::ios::binary);
+        uint32_t okFlag = 0;
+        if (f && worker_ipc::ReadU32(f, okFlag)) {
+            ok = (okFlag != 0);
+            worker_ipc::ReadWStr(f, outErr);
+        }
+    }
+    DeleteFileW(outFile.c_str());
     return ok;
 }
 
 bool InvokeModCustomWindow(const ModEntry& mod, HWND parentHwnd, const std::wstring& modsDir) {
     if (!mod.hasOpenConfigWindow) return false;
 
-    HMODULE hMod = LoadLibraryW(mod.filePath.c_str());
+    DWORD exc = 0;
+    HMODULE hMod = SehLoadLibraryW(mod.filePath.c_str(), exc);
     if (!hMod) return false;
 
     bool ok = false;
     auto openFn = reinterpret_cast<EduMod_OpenConfigWindowFn>(GetProcAddress(hMod, EDUMOD_SYM_OPEN_CONFIG_WINDOW));
     if (openFn) {
-        ok = (openFn(parentHwnd, modsDir.c_str()) != 0);
+        DWORD openExc = 0;
+        ok = (SehCallOpenConfigWindow(openFn, parentHwnd, modsDir.c_str(), openExc) != 0);
     }
 
     FreeLibrary(hMod);
@@ -919,7 +1601,7 @@ std::vector<ModEntry> ScanMods(const std::wstring& modsDir) {
         }
 
         ProbeModExports(m);
-        if (m.hasGetInfo) {
+        if (m.hasGetInfo || m.hasRegisterConfig) {
             QueryModInfo(m, modsDir);
         }
 
@@ -1039,12 +1721,21 @@ struct AppState {
     HBRUSH hBrBg = nullptr;
     HBRUSH hBrCard = nullptr;
     HBRUSH hBrToolbar = nullptr;
+    HBRUSH hBrControl = nullptr;
+    HBRUSH hBrList = nullptr;
+    HBRUSH hBrInfoNote = nullptr;
+    HBRUSH hBrInfoTip = nullptr;
+    HBRUSH hBrInfoWarn = nullptr;
+
+    ThemeMode themeMode = ThemeMode::System;
+    bool launchedAfterUpdate = false;
 
     // Top toolbar controls
     HWND hwndBtnAdd = nullptr;
     HWND hwndBtnOpenMods = nullptr;
     HWND hwndBtnRefresh = nullptr;
     HWND hwndBtnCheckUpdate = nullptr;
+    HWND hwndBtnTheme = nullptr;
     HWND hwndBtnLauncherCfg = nullptr;
     HWND hwndBtnLaunchMc = nullptr;
 
@@ -1120,6 +1811,7 @@ struct AppState {
     // Async download state
     std::atomic<bool> downloading{ false };
     std::atomic<bool> cancelDownload{ false };
+    std::atomic<bool> shuttingDown{ false };
     std::wstring downloadingName;
     std::thread downloadThread;
     std::thread manifestThread;
@@ -1135,6 +1827,29 @@ struct AppState {
 
     int S(int px) const {
         return MulDiv(px, static_cast<int>(dpi), 96);
+    }
+
+    void RecreateThemeBrushes() {
+        auto del = [](HBRUSH& b) {
+            if (b) { DeleteObject(b); b = nullptr; }
+        };
+        del(hBrBg);
+        del(hBrCard);
+        del(hBrToolbar);
+        del(hBrControl);
+        del(hBrList);
+        del(hBrInfoNote);
+        del(hBrInfoTip);
+        del(hBrInfoWarn);
+
+        hBrBg = CreateSolidBrush(g_theme.bg);
+        hBrCard = CreateSolidBrush(g_theme.surface);
+        hBrToolbar = CreateSolidBrush(g_theme.toolbar);
+        hBrControl = CreateSolidBrush(g_theme.controlBg);
+        hBrList = CreateSolidBrush(g_theme.listBg);
+        hBrInfoNote = CreateSolidBrush(g_theme.blueBg);
+        hBrInfoTip = CreateSolidBrush(g_theme.greenBg);
+        hBrInfoWarn = CreateSolidBrush(g_theme.amberBg);
     }
 
     void RecreateFonts() {
@@ -1203,6 +1918,85 @@ void RefreshMods(const std::wstring& preserveBaseDllName = L"");
 void CrossReferenceManifest();
 void LayoutMainWindow();
 void StartDownload(const std::wstring& url, const std::wstring& fileName, const std::wstring& displayName, const std::wstring& expectedSha256);
+
+void LoadThemeSetting() {
+    std::wstring val = ToLower(WideTrim(ReadIniString(g_app.iniPath, L"UI", L"Theme", L"system")));
+    if (val == L"dark") g_app.themeMode = ThemeMode::Dark;
+    else if (val == L"light") g_app.themeMode = ThemeMode::Light;
+    else g_app.themeMode = ThemeMode::System;
+
+    bool useDark = (g_app.themeMode == ThemeMode::Dark) ||
+                   (g_app.themeMode == ThemeMode::System && IsSystemDarkModeEnabled());
+    g_theme = useDark ? MakeDarkTheme() : MakeLightTheme();
+    ApplyWindowsDarkModePreference(useDark);
+}
+
+void SaveThemeSetting() {
+    const wchar_t* val = (g_app.themeMode == ThemeMode::Dark) ? L"dark"
+                       : (g_app.themeMode == ThemeMode::Light) ? L"light" : L"system";
+    WritePrivateProfileStringW(L"UI", L"Theme", val, g_app.iniPath.c_str());
+}
+
+void ApplyThemeToListView(HWND hList) {
+    if (!hList) return;
+    ApplyControlTheme(hList, L"DarkMode_Explorer", L"Explorer");
+    ListView_SetBkColor(hList, g_theme.listBg);
+    ListView_SetTextBkColor(hList, g_theme.listBg);
+    ListView_SetTextColor(hList, g_theme.textPrimary);
+    HWND hHdr = ListView_GetHeader(hList);
+    if (hHdr) {
+        ApplyControlTheme(hHdr, L"DarkMode_ItemsView", L"Explorer");
+        InvalidateRect(hHdr, nullptr, TRUE);
+    }
+    InvalidateRect(hList, nullptr, TRUE);
+}
+
+void ApplyThemeToDynamicControls() {
+    for (HWND h : g_app.dynamicAllControls) {
+        if (!h || !IsWindow(h)) continue;
+        wchar_t cls[64]{};
+        GetClassNameW(h, cls, static_cast<int>(_countof(cls)));
+        if (_wcsicmp(cls, L"EDIT") == 0) {
+            ApplyControlTheme(h, L"DarkMode_Explorer", L"Explorer");
+        } else if (_wcsicmp(cls, L"COMBOBOX") == 0) {
+            ApplyControlTheme(h, L"DarkMode_CFD", L"Explorer");
+        } else if (_wcsicmp(cls, L"BUTTON") == 0) {
+            LONG style = GetWindowLongW(h, GWL_STYLE);
+            if ((style & BS_TYPEMASK) == BS_AUTOCHECKBOX || (style & BS_TYPEMASK) == BS_CHECKBOX) {
+                ApplyControlTheme(h, L"DarkMode_Explorer", L"Explorer");
+            } else if ((style & BS_TYPEMASK) != BS_OWNERDRAW) {
+                ApplyControlTheme(h, L"DarkMode_Explorer", L"Explorer");
+            }
+        } else if (_wcsicmp(cls, TRACKBAR_CLASSW) == 0) {
+            ApplyControlTheme(h, L"DarkMode_Explorer", L"Explorer");
+        }
+        InvalidateRect(h, nullptr, TRUE);
+    }
+}
+
+void ApplyThemeToApp() {
+    bool useDark = (g_app.themeMode == ThemeMode::Dark) ||
+                   (g_app.themeMode == ThemeMode::System && IsSystemDarkModeEnabled());
+    g_theme = useDark ? MakeDarkTheme() : MakeLightTheme();
+    ApplyWindowsDarkModePreference(useDark);
+    g_app.RecreateThemeBrushes();
+
+    if (g_app.hwndMain) {
+        ApplyDarkTitleBarAndScrollbars(g_app.hwndMain, useDark);
+        if (g_app.hwndBtnTheme) {
+            SetWindowTextW(g_app.hwndBtnTheme, useDark ? L"☀ ライト" : L"🌙 ダーク");
+        }
+        ApplyThemeToListView(g_app.hwndModList);
+        ApplyThemeToListView(g_app.hwndCatList);
+        ApplyControlTheme(g_app.hwndSearch, L"DarkMode_Explorer", L"Explorer");
+        ApplyControlTheme(g_app.hwndCatSearch, L"DarkMode_Explorer", L"Explorer");
+        ApplyControlTheme(g_app.hwndFilterCombo, L"DarkMode_CFD", L"Explorer");
+        ApplyControlTheme(g_app.hwndCatFilter, L"DarkMode_CFD", L"Explorer");
+        ApplyControlTheme(g_app.hwndScrollPanel, L"DarkMode_Explorer", L"Explorer");
+        ApplyThemeToDynamicControls();
+        RedrawWindow(g_app.hwndMain, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    }
+}
 
 bool ConfirmDiscardDirtyChanges() {
     if (!g_app.configDirty) return true;
@@ -1316,6 +2110,17 @@ void BuildDynamicConfigControls() {
     }
 
     const ModEntry& mod = g_app.allMods[static_cast<size_t>(g_app.selectedModIndex)];
+
+    if (!mod.probeError.empty()) {
+        std::wstring warnText = L"⚠ " + mod.probeError;
+        int wh = std::max(g_app.S(42), MeasureWrappedTextHeight(hdcMeasure, g_app.hFontSmall, warnText, ctrlW - g_app.S(16)) + g_app.S(14));
+        HWND hWarn = addCtrl(CreateWindowExW(WS_EX_STATICEDGE, L"STATIC", warnText.c_str(),
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            padX, y, ctrlW, wh,
+            g_app.hwndScrollPanel, nullptr, g_app.hInst, nullptr), g_app.hFontSmall);
+        SetWindowLongPtrW(hWarn, GWLP_USERDATA, static_cast<LONG_PTR>(EDUMOD_INFO_WARNING + 100));
+        y += wh + g_app.S(14);
+    }
 
     if (!mod.HasDeclarativeConfig()) {
         std::wstring msg;
@@ -1696,6 +2501,7 @@ void BuildDynamicConfigControls() {
     }
 
     ReleaseDC(g_app.hwndScrollPanel, hdcMeasure);
+    ApplyThemeToDynamicControls();
     g_app.scrollContentHeight = y + g_app.S(16);
     UpdateScrollBar();
     g_app.populatingConfig = false;
@@ -2086,10 +2892,12 @@ void RefreshManifestAsync(bool forceShowError) {
         auto* res = new AsyncManifestResult();
         res->silent = !forceShowError;
         res->ok = edudll::LoadManifestFromUrl(remoteUrl, res->manifest, res->errMsg);
-        if (res->ok) {
-            edudll::ResolveManifestLatestReleases(res->manifest);
+        if (res->ok && !g_app.shuttingDown.load()) {
+            edudll::ResolveManifestLatestReleases(res->manifest, &g_app.shuttingDown);
         }
-        PostMessageW(hwnd, WM_APP_MANIFEST_DONE, 0, reinterpret_cast<LPARAM>(res));
+        if (g_app.shuttingDown.load() || !PostMessageW(hwnd, WM_APP_MANIFEST_DONE, 0, reinterpret_cast<LPARAM>(res))) {
+            delete res;
+        }
     });
 }
 
@@ -2405,6 +3213,10 @@ void HandleResetCurrentConfig() {
     std::wstring err;
     if (InvokeModReset(mod, err)) {
         g_app.configDirty = false;
+        ModEntry& mutMod = g_app.allMods[static_cast<size_t>(g_app.selectedModIndex)];
+        if (mutMod.hasGetInfo || mutMod.hasRegisterConfig) {
+            QueryModInfo(mutMod, g_app.modsDir);
+        }
         UpdateRightPaneForSelection();
         SetCfgStatus(L"初期値に戻しました。");
         SetStatus(mod.name + L" の設定を初期値に戻しました。");
@@ -2515,6 +3327,10 @@ void HandleDynamicButtonClick(int ctrlId) {
                 MessageBoxW(g_app.hwndMain, msg.c_str(),
                     mod.name.c_str(), MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONWARNING));
             }
+            ModEntry& mutMod = g_app.allMods[static_cast<size_t>(g_app.selectedModIndex)];
+            if (mutMod.hasGetInfo || mutMod.hasRegisterConfig) {
+                QueryModInfo(mutMod, g_app.modsDir);
+            }
             UpdateRightPaneForSelection();
             return;
         }
@@ -2608,7 +3424,41 @@ LRESULT CALLBACK LauncherDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 w - pad - g_app.S(88), y, g_app.S(88), g_app.S(29),
                 hwnd, reinterpret_cast<HMENU>(IDC_DLG_CANCEL), g_app.hInst, nullptr);
             SendMessageW(hCancel, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.hFontNormal), TRUE);
+
+            ApplyDarkTitleBarAndScrollbars(hwnd, g_theme.isDark);
+            ApplyControlTheme(st->hwndAumidEdit, L"DarkMode_Explorer", L"Explorer");
+            ApplyControlTheme(st->hwndManifestEdit, L"DarkMode_Explorer", L"Explorer");
+            ApplyControlTheme(hDef, L"DarkMode_Explorer", L"Explorer");
+            ApplyControlTheme(hClear, L"DarkMode_Explorer", L"Explorer");
+            ApplyControlTheme(hOpenMan, L"DarkMode_Explorer", L"Explorer");
+            ApplyControlTheme(hOk, L"DarkMode_Explorer", L"Explorer");
+            ApplyControlTheme(hCancel, L"DarkMode_Explorer", L"Explorer");
             return 0;
+        }
+        case WM_ERASEBKGND: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            FillRect(hdc, &rc, g_app.hBrBg);
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, g_theme.textPrimary);
+            return reinterpret_cast<LRESULT>(g_app.hBrBg);
+        }
+        case WM_CTLCOLOREDIT: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(hdc, g_theme.textPrimary);
+            SetBkColor(hdc, g_theme.controlBg);
+            return reinterpret_cast<LRESULT>(g_app.hBrControl);
+        }
+        case WM_CTLCOLORBTN: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, g_theme.textPrimary);
+            return reinterpret_cast<LRESULT>(g_app.hBrBg);
         }
         case WM_COMMAND: {
             int id = LOWORD(wParam);
@@ -2677,14 +3527,29 @@ void OpenLauncherSettingsDialog() {
         g_app.hwndMain, nullptr, g_app.hInst, &st);
 
     MSG msg{};
-    while (!st.done && IsWindow(hDlg) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    bool gotQuit = false;
+    WPARAM quitCode = 0;
+    while (!st.done && IsWindow(hDlg)) {
+        BOOL gm = GetMessageW(&msg, nullptr, 0, 0);
+        if (gm == 0) {
+            gotQuit = true;
+            quitCode = msg.wParam;
+            break;
+        }
+        if (gm < 0) break;
         if (!IsDialogMessageW(hDlg, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
     }
-    EnableWindow(g_app.hwndMain, TRUE);
-    SetForegroundWindow(g_app.hwndMain);
+    if (IsWindow(g_app.hwndMain)) {
+        EnableWindow(g_app.hwndMain, TRUE);
+        SetForegroundWindow(g_app.hwndMain);
+    }
+    if (gotQuit) {
+        PostQuitMessage(static_cast<int>(quitCode));
+        return;
+    }
     if (st.manifestUrlChanged) {
         RefreshManifestAsync(true);
     }
@@ -2752,7 +3617,38 @@ LRESULT CALLBACK DirectUrlDlgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 w - pad - g_app.S(88), y, g_app.S(88), g_app.S(29),
                 hwnd, reinterpret_cast<HMENU>(IDC_URL_CANCEL), g_app.hInst, nullptr);
             SendMessageW(hCancel, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.hFontNormal), TRUE);
+
+            ApplyDarkTitleBarAndScrollbars(hwnd, g_theme.isDark);
+            ApplyControlTheme(st->hwndUrl, L"DarkMode_Explorer", L"Explorer");
+            ApplyControlTheme(st->hwndFileName, L"DarkMode_Explorer", L"Explorer");
+            ApplyControlTheme(hOk, L"DarkMode_Explorer", L"Explorer");
+            ApplyControlTheme(hCancel, L"DarkMode_Explorer", L"Explorer");
             return 0;
+        }
+        case WM_ERASEBKGND: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            FillRect(hdc, &rc, g_app.hBrBg);
+            return 1;
+        }
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, g_theme.textPrimary);
+            return reinterpret_cast<LRESULT>(g_app.hBrBg);
+        }
+        case WM_CTLCOLOREDIT: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(hdc, g_theme.textPrimary);
+            SetBkColor(hdc, g_theme.controlBg);
+            return reinterpret_cast<LRESULT>(g_app.hBrControl);
+        }
+        case WM_CTLCOLORBTN: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, g_theme.textPrimary);
+            return reinterpret_cast<LRESULT>(g_app.hBrBg);
         }
         case WM_COMMAND: {
             int id = LOWORD(wParam);
@@ -2819,14 +3715,29 @@ void OpenDirectUrlDownloadDialog() {
         g_app.hwndMain, nullptr, g_app.hInst, &st);
 
     MSG msg{};
-    while (!st.done && IsWindow(hDlg) && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    bool gotQuit = false;
+    WPARAM quitCode = 0;
+    while (!st.done && IsWindow(hDlg)) {
+        BOOL gm = GetMessageW(&msg, nullptr, 0, 0);
+        if (gm == 0) {
+            gotQuit = true;
+            quitCode = msg.wParam;
+            break;
+        }
+        if (gm < 0) break;
         if (!IsDialogMessageW(hDlg, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
     }
-    EnableWindow(g_app.hwndMain, TRUE);
-    SetForegroundWindow(g_app.hwndMain);
+    if (IsWindow(g_app.hwndMain)) {
+        EnableWindow(g_app.hwndMain, TRUE);
+        SetForegroundWindow(g_app.hwndMain);
+    }
+    if (gotQuit) {
+        PostQuitMessage(static_cast<int>(quitCode));
+        return;
+    }
     if (st.accepted) {
         StartDownload(st.url, st.fileName, st.fileName, L"");
     }
@@ -2937,30 +3848,34 @@ LRESULT CALLBACK ScrollPanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             }
             break;
         }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(hdc, g_theme.textPrimary);
+            SetBkColor(hdc, g_theme.controlBg);
+            return reinterpret_cast<LRESULT>(g_app.hBrControl);
+        }
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN: {
             HDC hdc = reinterpret_cast<HDC>(wParam);
             HWND hCtrl = reinterpret_cast<HWND>(lParam);
             LONG_PTR tag = GetWindowLongPtrW(hCtrl, GWLP_USERDATA);
             if (tag >= 100 && tag <= 102) {
-                static HBRUSH brNote = CreateSolidBrush(Palette::BlueBg);
-                static HBRUSH brTip = CreateSolidBrush(Palette::GreenBg);
-                static HBRUSH brWarn = CreateSolidBrush(Palette::AmberBg);
                 int st = static_cast<int>(tag - 100);
                 SetBkMode(hdc, TRANSPARENT);
                 if (st == EDUMOD_INFO_WARNING) {
-                    SetTextColor(hdc, RGB(146, 64, 14));
-                    return reinterpret_cast<LRESULT>(brWarn);
+                    SetTextColor(hdc, g_theme.infoWarnFg);
+                    return reinterpret_cast<LRESULT>(g_app.hBrInfoWarn);
                 } else if (st == EDUMOD_INFO_TIP) {
-                    SetTextColor(hdc, RGB(22, 101, 52));
-                    return reinterpret_cast<LRESULT>(brTip);
+                    SetTextColor(hdc, g_theme.infoTipFg);
+                    return reinterpret_cast<LRESULT>(g_app.hBrInfoTip);
                 } else {
-                    SetTextColor(hdc, RGB(30, 64, 175));
-                    return reinterpret_cast<LRESULT>(brNote);
+                    SetTextColor(hdc, g_theme.infoNoteFg);
+                    return reinterpret_cast<LRESULT>(g_app.hBrInfoNote);
                 }
             }
             SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, Palette::TextBody);
+            SetTextColor(hdc, g_theme.textBody);
             return reinterpret_cast<LRESULT>(g_app.hBrCard);
         }
         case WM_ERASEBKGND: {
@@ -2984,6 +3899,7 @@ void DrawModernButton(const DRAWITEMSTRUCT* dis) {
     RECT rc = dis->rcItem;
     bool pressed = (dis->itemState & ODS_SELECTED) != 0;
     bool disabled = (dis->itemState & ODS_DISABLED) != 0;
+    bool focused = (dis->itemState & ODS_FOCUS) != 0;
     int id = static_cast<int>(dis->CtlID);
 
     Gdiplus::Graphics g(hdc);
@@ -2994,7 +3910,7 @@ void DrawModernButton(const DRAWITEMSTRUCT* dis) {
         bool isActive = (id == IDC_TAB_INSTALLED && g_app.activeTab == ActiveTab::Installed) ||
                         (id == IDC_TAB_CATALOG && g_app.activeTab == ActiveTab::Catalog);
 
-        Gdiplus::SolidBrush bg(Gdiplus::Color(255, 255, 255, 255));
+        Gdiplus::SolidBrush bg(Gdiplus::Color(255, GetRValue(g_theme.toolbar), GetGValue(g_theme.toolbar), GetBValue(g_theme.toolbar)));
         g.FillRectangle(&bg, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top);
 
         std::wstring label;
@@ -3009,7 +3925,7 @@ void DrawModernButton(const DRAWITEMSTRUCT* dis) {
         Gdiplus::FontFamily ff(L"Yu Gothic UI");
         Gdiplus::Font font(&ff, static_cast<Gdiplus::REAL>(g_app.S(13)),
             isActive ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        COLORREF tc = isActive ? Palette::Primary : Palette::TextMuted;
+        COLORREF tc = isActive ? g_theme.primary : g_theme.textMuted;
         Gdiplus::SolidBrush fg(Gdiplus::Color(255, GetRValue(tc), GetGValue(tc), GetBValue(tc)));
         Gdiplus::StringFormat sf;
         sf.SetAlignment(Gdiplus::StringAlignmentCenter);
@@ -3019,27 +3935,61 @@ void DrawModernButton(const DRAWITEMSTRUCT* dis) {
         g.DrawString(label.c_str(), -1, &font, rf, &sf, &fg);
 
         if (isActive) {
-            Gdiplus::SolidBrush bar(Gdiplus::Color(255,
-                static_cast<BYTE>(Palette::Primary & 0xFF),
-                static_cast<BYTE>((Palette::Primary >> 8) & 0xFF),
-                static_cast<BYTE>((Palette::Primary >> 16) & 0xFF)));
+            Gdiplus::SolidBrush bar(Gdiplus::Color(255, GetRValue(g_theme.primary), GetGValue(g_theme.primary), GetBValue(g_theme.primary)));
             g.FillRectangle(&bar, rc.left + g_app.S(12), rc.bottom - g_app.S(3),
                 (rc.right - rc.left) - g_app.S(24), g_app.S(3));
         }
         return;
     }
 
-    // Standard rounded pill button
-    COLORREF bgParent = (id == IDC_BTN_SAVE_CFG || id == IDC_CAT_BTN_DOWNLOAD) ? Palette::Surface : Palette::Surface;
+    // Determine parent background so rounded corners blend cleanly
+    bool isToolbarBtn = (id == IDC_BTN_ADD_MOD || id == IDC_BTN_OPEN_MODS || id == IDC_BTN_REFRESH ||
+                         id == IDC_BTN_CHECK_UPDATE || id == IDC_BTN_THEME || id == IDC_BTN_LAUNCHER_CFG ||
+                         id == IDC_BTN_LAUNCH_MC);
+    bool isCatTopBtn = (id == IDC_CAT_REFRESH || id == IDC_CAT_DIRECT_URL || id == IDC_CAT_OPEN_MANIFEST);
+    COLORREF bgParent = isToolbarBtn ? g_theme.toolbar : (isCatTopBtn ? g_theme.bg : g_theme.surface);
     HBRUSH hParentBr = CreateSolidBrush(bgParent);
     FillRect(hdc, &rc, hParentBr);
     DeleteObject(hParentBr);
 
-    COLORREF fill = Palette::Primary;
-    if (disabled) fill = Palette::DisabledBtn;
-    else if (id == IDC_BTN_LAUNCH_MC) fill = pressed ? Palette::LaunchHov : Palette::Launch;
-    else if (id == IDC_BTN_SAVE_CFG) fill = pressed ? Palette::PrimaryHov : (g_app.configDirty ? Palette::Amber : Palette::Primary);
-    else if (id == IDC_CAT_BTN_DOWNLOAD) fill = pressed ? Palette::PrimaryHov : Palette::Primary;
+    bool isSolidAccent = (id == IDC_BTN_LAUNCH_MC || id == IDC_BTN_SAVE_CFG || id == IDC_CAT_BTN_DOWNLOAD);
+    bool isDangerBtn = (id == IDC_BTN_DELETE_MOD);
+    bool isUpdateBtn = (id == IDC_BTN_UPDATE_INSTALLED);
+
+    COLORREF fill = g_theme.controlBg;
+    COLORREF borderCol = g_theme.border;
+    COLORREF fgCol = g_theme.textPrimary;
+    bool boldText = isSolidAccent || isUpdateBtn;
+
+    if (disabled) {
+        fill = g_theme.disabledBtn;
+        borderCol = g_theme.borderSoft;
+        fgCol = g_theme.textMuted;
+    } else if (id == IDC_BTN_LAUNCH_MC) {
+        fill = pressed ? g_theme.launchHov : g_theme.launch;
+        borderCol = fill;
+        fgCol = RGB(255, 255, 255);
+    } else if (id == IDC_BTN_SAVE_CFG) {
+        fill = pressed ? g_theme.primaryHov : (g_app.configDirty ? g_theme.amber : g_theme.primary);
+        borderCol = fill;
+        fgCol = RGB(255, 255, 255);
+    } else if (id == IDC_CAT_BTN_DOWNLOAD) {
+        fill = pressed ? g_theme.primaryHov : g_theme.primary;
+        borderCol = fill;
+        fgCol = RGB(255, 255, 255);
+    } else if (isDangerBtn) {
+        fill = pressed ? g_theme.danger : g_theme.dangerBg;
+        borderCol = g_theme.danger;
+        fgCol = pressed ? RGB(255, 255, 255) : g_theme.danger;
+    } else if (isUpdateBtn) {
+        fill = pressed ? g_theme.amber : g_theme.amberBg;
+        borderCol = g_theme.amber;
+        fgCol = pressed ? RGB(255, 255, 255) : g_theme.amber;
+    } else {
+        fill = pressed ? g_theme.controlPress : g_theme.controlBg;
+        borderCol = focused ? g_theme.primary : g_theme.border;
+        fgCol = g_theme.textPrimary;
+    }
 
     Gdiplus::GraphicsPath path;
     AddRoundRect(path,
@@ -3051,10 +4001,15 @@ void DrawModernButton(const DRAWITEMSTRUCT* dis) {
     Gdiplus::SolidBrush br(Gdiplus::Color(255, GetRValue(fill), GetGValue(fill), GetBValue(fill)));
     g.FillPath(&br, &path);
 
+    if (!isSolidAccent || disabled) {
+        Gdiplus::Pen pen(Gdiplus::Color(255, GetRValue(borderCol), GetGValue(borderCol), GetBValue(borderCol)), 1.0f);
+        g.DrawPath(&pen, &path);
+    }
+
     std::wstring txt = GetControlText(dis->hwndItem);
     Gdiplus::FontFamily ff(L"Yu Gothic UI");
-    Gdiplus::Font font(&ff, static_cast<Gdiplus::REAL>(g_app.S(13)), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    COLORREF fgCol = disabled ? Palette::TextMuted : RGB(255, 255, 255);
+    Gdiplus::Font font(&ff, static_cast<Gdiplus::REAL>(g_app.S(12)),
+        boldText ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
     Gdiplus::SolidBrush fg(Gdiplus::Color(255, GetRValue(fgCol), GetGValue(fgCol), GetBValue(fgCol)));
     Gdiplus::StringFormat sf;
     sf.SetAlignment(Gdiplus::StringAlignmentCenter);
@@ -3093,12 +4048,13 @@ void LayoutMainWindow() {
         rx -= g_app.S(8);
     };
 
-    placeRightBtn(g_app.hwndBtnLaunchMc, g_app.S(152));
-    placeRightBtn(g_app.hwndBtnLauncherCfg, g_app.S(64));
-    placeRightBtn(g_app.hwndBtnCheckUpdate, g_app.S(82));
-    placeRightBtn(g_app.hwndBtnRefresh, g_app.S(86));
-    placeRightBtn(g_app.hwndBtnOpenMods, g_app.S(98));
-    placeRightBtn(g_app.hwndBtnAdd, g_app.S(92));
+    placeRightBtn(g_app.hwndBtnLaunchMc, g_app.S(148));
+    placeRightBtn(g_app.hwndBtnLauncherCfg, g_app.S(58));
+    placeRightBtn(g_app.hwndBtnTheme, g_app.S(76));
+    placeRightBtn(g_app.hwndBtnCheckUpdate, g_app.S(78));
+    placeRightBtn(g_app.hwndBtnRefresh, g_app.S(82));
+    placeRightBtn(g_app.hwndBtnOpenMods, g_app.S(94));
+    placeRightBtn(g_app.hwndBtnAdd, g_app.S(88));
 
     // Tab bar
     MoveWindow(g_app.hwndTabInstalled, pad, toolbarH, g_app.S(210), tabBarH - 1, TRUE);
@@ -3252,7 +4208,26 @@ void LayoutMainWindow() {
     MoveWindow(g_app.hwndStatusLabel, pad, H - statusH + g_app.S(4), W - pad * 2, g_app.S(19), TRUE);
 
     if (showInst) {
-        UpdateRightPaneForSelection();
+        bool hasSel = (g_app.selectedModIndex >= 0 && g_app.selectedModIndex < static_cast<int>(g_app.allMods.size()));
+        if (hasSel) {
+            const ModEntry& mod = g_app.allMods[static_cast<size_t>(g_app.selectedModIndex)];
+            ShowWindow(g_app.hwndBtnToggle, SW_SHOW);
+            ShowWindow(g_app.hwndBtnDelete, SW_SHOW);
+            ShowWindow(g_app.hwndBtnHomepage, mod.homepage.empty() ? SW_HIDE : SW_SHOW);
+            ShowWindow(g_app.hwndBtnCustomCfg, mod.HasCustomDialog() ? SW_SHOW : SW_HIDE);
+            ShowWindow(g_app.hwndBtnOpenIni, mod.iniPath.empty() ? SW_HIDE : SW_SHOW);
+            ShowWindow(g_app.hwndBtnUpdateInstalled, mod.hasUpdate ? SW_SHOW : SW_HIDE);
+        } else {
+            ShowWindow(g_app.hwndBtnToggle, SW_HIDE);
+            ShowWindow(g_app.hwndBtnDelete, SW_HIDE);
+            ShowWindow(g_app.hwndBtnHomepage, SW_HIDE);
+            ShowWindow(g_app.hwndBtnCustomCfg, SW_HIDE);
+            ShowWindow(g_app.hwndBtnOpenIni, SW_HIDE);
+            ShowWindow(g_app.hwndBtnUpdateInstalled, SW_HIDE);
+        }
+        ShowWindow(g_app.hwndCatBtnDownload, SW_HIDE);
+        ShowWindow(g_app.hwndCatBtnHomepage, SW_HIDE);
+        ShowWindow(g_app.hwndCatBtnShowLocal, SW_HIDE);
     } else {
         ShowWindow(g_app.hwndBtnToggle, SW_HIDE);
         ShowWindow(g_app.hwndBtnDelete, SW_HIDE);
@@ -3271,12 +4246,20 @@ void LayoutMainWindow() {
 // Main Window Painting
 // ============================================================================
 
-void PaintCard(HDC hdc, const RECT& rc, HBRUSH hBrCard, HPEN hBorderPen) {
-    HBRUSH oldBr = static_cast<HBRUSH>(SelectObject(hdc, hBrCard));
-    HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, hBorderPen));
-    Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
-    SelectObject(hdc, oldBr);
-    SelectObject(hdc, oldPen);
+void PaintCard(HDC hdc, const RECT& rc, COLORREF fillCol, COLORREF borderCol, int radiusPx) {
+    Gdiplus::Graphics g(hdc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
+    Gdiplus::GraphicsPath path;
+    AddRoundRect(path,
+        static_cast<Gdiplus::REAL>(rc.left) + 0.5f,
+        static_cast<Gdiplus::REAL>(rc.top) + 0.5f,
+        static_cast<Gdiplus::REAL>(rc.right - rc.left) - 1.0f,
+        static_cast<Gdiplus::REAL>(rc.bottom - rc.top) - 1.0f,
+        static_cast<Gdiplus::REAL>(radiusPx));
+    Gdiplus::SolidBrush fill(Gdiplus::Color(255, GetRValue(fillCol), GetGValue(fillCol), GetBValue(fillCol)));
+    Gdiplus::Pen pen(Gdiplus::Color(255, GetRValue(borderCol), GetGValue(borderCol), GetBValue(borderCol)), 1.0f);
+    g.FillPath(&fill, &path);
+    g.DrawPath(&pen, &path);
 }
 
 void PaintMainWindow(HWND hwnd) {
@@ -3287,8 +4270,8 @@ void PaintMainWindow(HWND hwnd) {
     GetClientRect(hwnd, &rc);
     FillRect(hdc, &rc, g_app.hBrBg);
 
-    HPEN hBorderPen = CreatePen(PS_SOLID, 1, Palette::Border);
-    HPEN hSoftPen = CreatePen(PS_SOLID, 1, Palette::BorderSoft);
+    HPEN hBorderPen = CreatePen(PS_SOLID, 1, g_theme.border);
+    HPEN hSoftPen = CreatePen(PS_SOLID, 1, g_theme.borderSoft);
 
     // Top toolbar & tab bar backgrounds
     FillRect(hdc, &g_app.rcToolbar, g_app.hBrToolbar);
@@ -3315,7 +4298,7 @@ void PaintMainWindow(HWND hwnd) {
             static_cast<Gdiplus::REAL>(g_app.S(32)),
             static_cast<Gdiplus::REAL>(g_app.S(32)),
             static_cast<Gdiplus::REAL>(g_app.S(8)));
-        Gdiplus::SolidBrush brandBr(Gdiplus::Color(255, 22, 163, 74));
+        Gdiplus::SolidBrush brandBr(Gdiplus::Color(255, GetRValue(g_theme.launch), GetGValue(g_theme.launch), GetBValue(g_theme.launch)));
         g.FillPath(&brandBr, &iconPath);
 
         Gdiplus::FontFamily ff(L"Yu Gothic UI");
@@ -3332,23 +4315,25 @@ void PaintMainWindow(HWND hwnd) {
 
     SetBkMode(hdc, TRANSPARENT);
     HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, g_app.hFontBrand));
-    SetTextColor(hdc, Palette::TextPrimary);
+    SetTextColor(hdc, g_theme.textPrimary);
     RECT rcBrand = { g_app.S(52), g_app.S(8), g_app.S(240), g_app.S(32) };
     DrawTextW(hdc, L"EducationDLL", -1, &rcBrand, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     SelectObject(hdc, g_app.hFontSmall);
-    SetTextColor(hdc, Palette::TextMuted);
+    SetTextColor(hdc, g_theme.textMuted);
     RECT rcSub = { g_app.S(53), g_app.S(30), g_app.S(250), g_app.S(46) };
     std::wstring subText = std::wstring(L"Mod Menu & カタログ  v") + kEduDllVersion;
     DrawTextW(hdc, subText.c_str(), -1, &rcSub, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     SelectObject(hdc, oldFont);
 
+    int cardRad = g_app.S(8);
+
     if (g_app.activeTab == ActiveTab::Installed) {
-        PaintCard(hdc, g_app.rcRightHeader, g_app.hBrCard, hBorderPen);
-        PaintCard(hdc, g_app.rcBottomSaveBar, g_app.hBrCard, hBorderPen);
+        PaintCard(hdc, g_app.rcRightHeader, g_theme.surface, g_theme.border, cardRad);
+        PaintCard(hdc, g_app.rcBottomSaveBar, g_theme.surface, g_theme.border, cardRad);
 
         RECT rcScrollBorder = g_app.rcRightPanel;
         InflateRect(&rcScrollBorder, 1, 1);
-        HBRUSH hBorderBr = CreateSolidBrush(Palette::Border);
+        HBRUSH hBorderBr = CreateSolidBrush(g_theme.border);
         FrameRect(hdc, &rcScrollBorder, hBorderBr);
         DeleteObject(hBorderBr);
 
@@ -3377,10 +4362,8 @@ void PaintMainWindow(HWND hwnd) {
                 AddRoundRect(path, static_cast<Gdiplus::REAL>(iconX), static_cast<Gdiplus::REAL>(iconY),
                     static_cast<Gdiplus::REAL>(iconSize), static_cast<Gdiplus::REAL>(iconSize),
                     static_cast<Gdiplus::REAL>(g_app.S(10)));
-                Gdiplus::Color col = m.enabled
-                    ? Gdiplus::Color(255, 37, 99, 235)
-                    : Gdiplus::Color(255, 148, 163, 184);
-                Gdiplus::SolidBrush br(col);
+                COLORREF icCol = m.enabled ? g_theme.primary : g_theme.textMuted;
+                Gdiplus::SolidBrush br(Gdiplus::Color(255, GetRValue(icCol), GetGValue(icCol), GetBValue(icCol)));
                 g.FillPath(&br, &path);
 
                 Gdiplus::FontFamily ff(L"Yu Gothic UI");
@@ -3403,7 +4386,7 @@ void PaintMainWindow(HWND hwnd) {
             std::wstring title = m.name;
             if (!m.version.empty() && m.version != L"-") title += L"  v" + m.version;
             oldFont = static_cast<HFONT>(SelectObject(hdc, g_app.hFontTitle));
-            SetTextColor(hdc, Palette::TextPrimary);
+            SetTextColor(hdc, g_theme.textPrimary);
             RECT rcMeasure{ 0, 0, 0, 0 };
             DrawTextW(hdc, title.c_str(), -1, &rcMeasure, DT_LEFT | DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
             int maxTitleW = std::max(g_app.S(80), (textRight - textX) - g_app.S(130));
@@ -3414,31 +4397,34 @@ void PaintMainWindow(HWND hwnd) {
             Gdiplus::REAL bx = static_cast<Gdiplus::REAL>(textX + titleW + g_app.S(10));
             Gdiplus::REAL by = static_cast<Gdiplus::REAL>(iconY + g_app.S(2));
             DrawPillBadge(g, bx, by, m.enabled ? L"有効" : L"無効",
-                m.enabled ? Palette::GreenBg : Palette::GrayBg,
-                m.enabled ? Palette::LaunchHov : Palette::TextMuted,
+                m.enabled ? g_theme.greenBg : g_theme.grayBg,
+                m.enabled ? g_theme.greenFg : g_theme.textMuted,
                 static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
-            if (m.hasUpdate) {
+            if (!m.probeError.empty()) {
+                DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, L"保護済",
+                    g_theme.dangerBg, g_theme.danger, static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
+            } else if (m.hasUpdate) {
                 DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, L"更新あり",
-                    Palette::AmberBg, Palette::Amber, static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
+                    g_theme.amberBg, g_theme.amber, static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
             } else if (m.SupportsApi()) {
                 DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, L"API",
-                    Palette::BlueBg, Palette::Primary, static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
+                    g_theme.blueBg, g_theme.blueFg, static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
             }
 
             SelectObject(hdc, g_app.hFontSmall);
-            SetTextColor(hdc, Palette::TextMuted);
+            SetTextColor(hdc, g_theme.textMuted);
             std::wstring meta = L"作者: " + m.author + L"   •   mods\\" + m.fileName;
             RECT rcMeta = { textX, iconY + g_app.S(26), textRight, iconY + g_app.S(43) };
             DrawTextW(hdc, meta.c_str(), -1, &rcMeta, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
             SelectObject(hdc, g_app.hFontNormal);
-            SetTextColor(hdc, Palette::TextBody);
+            SetTextColor(hdc, g_theme.textBody);
             RECT rcDesc = { textX, iconY + g_app.S(45), textRight, g_app.rcRightHeader.bottom - g_app.S(40) };
             DrawTextW(hdc, m.description.c_str(), -1, &rcDesc, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
             SelectObject(hdc, oldFont);
         } else {
             oldFont = static_cast<HFONT>(SelectObject(hdc, g_app.hFontTitle));
-            SetTextColor(hdc, Palette::TextMuted);
+            SetTextColor(hdc, g_theme.textMuted);
             RECT rcEmpty = g_app.rcRightHeader;
             InflateRect(&rcEmpty, -g_app.S(20), -g_app.S(16));
             DrawTextW(hdc, L"Mod が選択されていません", -1, &rcEmpty, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -3446,8 +4432,8 @@ void PaintMainWindow(HWND hwnd) {
         }
     } else {
         // Catalog Tab painting
-        PaintCard(hdc, g_app.rcCatRightCard, g_app.hBrCard, hBorderPen);
-        PaintCard(hdc, g_app.rcCatProgressCard, g_app.hBrCard, hBorderPen);
+        PaintCard(hdc, g_app.rcCatRightCard, g_theme.surface, g_theme.border, cardRad);
+        PaintCard(hdc, g_app.rcCatProgressCard, g_theme.surface, g_theme.border, cardRad);
 
         if (g_app.selectedCatalogIndex >= 0 &&
             g_app.selectedCatalogIndex < static_cast<int>(g_app.manifest.mods.size())) {
@@ -3459,7 +4445,8 @@ void PaintMainWindow(HWND hwnd) {
             if (isInstalled) {
                 const auto& m = g_app.allMods[static_cast<size_t>(instIdx)];
                 installedVer = m.version;
-                if (!m.version.empty() && m.version != L"-" && edudll::CompareVersions(m.version, e.version) < 0) {
+                if (!m.version.empty() && m.version != L"-" && !e.version.empty() &&
+                    edudll::CompareVersions(m.version, e.version) < 0) {
                     hasUpdate = true;
                 }
             }
@@ -3477,10 +4464,8 @@ void PaintMainWindow(HWND hwnd) {
             AddRoundRect(iconPath, static_cast<Gdiplus::REAL>(iconX), static_cast<Gdiplus::REAL>(iconY),
                 static_cast<Gdiplus::REAL>(iconSize), static_cast<Gdiplus::REAL>(iconSize),
                 static_cast<Gdiplus::REAL>(g_app.S(12)));
-            Gdiplus::Color iconCol = hasUpdate
-                ? Gdiplus::Color(255, 217, 119, 6)
-                : (isInstalled ? Gdiplus::Color(255, 22, 163, 74) : Gdiplus::Color(255, 37, 99, 235));
-            Gdiplus::SolidBrush iconBr(iconCol);
+            COLORREF icCol = hasUpdate ? g_theme.amber : (isInstalled ? g_theme.launch : g_theme.primary);
+            Gdiplus::SolidBrush iconBr(Gdiplus::Color(255, GetRValue(icCol), GetGValue(icCol), GetBValue(icCol)));
             g.FillPath(&iconBr, &iconPath);
 
             Gdiplus::FontFamily ff(L"Yu Gothic UI");
@@ -3499,24 +4484,24 @@ void PaintMainWindow(HWND hwnd) {
             int textRight = g_app.rcCatRightCard.right - pad;
 
             oldFont = static_cast<HFONT>(SelectObject(hdc, g_app.hFontTitle));
-            SetTextColor(hdc, Palette::TextPrimary);
+            SetTextColor(hdc, g_theme.textPrimary);
             RECT rcT = { textX, iconY, textRight, iconY + g_app.S(28) };
             DrawTextW(hdc, e.name.c_str(), -1, &rcT, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
             Gdiplus::REAL bx = static_cast<Gdiplus::REAL>(textX);
             Gdiplus::REAL by = static_cast<Gdiplus::REAL>(iconY + g_app.S(31));
-            DrawPillBadge(g, bx, by, e.version.empty() ? L"最新" : (L"v" + e.version), Palette::BlueBg, Palette::Primary,
+            DrawPillBadge(g, bx, by, e.version.empty() ? L"最新" : (L"v" + e.version), g_theme.blueBg, g_theme.blueFg,
                 static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
-            DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, e.category, Palette::GrayBg, Palette::TextBody,
+            DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, e.category, g_theme.grayBg, g_theme.textBody,
                 static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
             if (hasUpdate) {
-                DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, L"更新あり", Palette::AmberBg, Palette::Amber,
+                DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, L"更新あり", g_theme.amberBg, g_theme.amber,
                     static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
             } else if (isInstalled) {
-                DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, L"導入済み", Palette::GreenBg, Palette::LaunchHov,
+                DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, L"導入済み", g_theme.greenBg, g_theme.greenFg,
                     static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
             } else {
-                DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, L"未導入", Palette::GrayBg, Palette::TextMuted,
+                DrawPillBadge(g, bx + static_cast<Gdiplus::REAL>(g_app.S(6)), by, L"未導入", g_theme.grayBg, g_theme.textMuted,
                     static_cast<Gdiplus::REAL>(g_app.S(11)), bx);
             }
 
@@ -3530,13 +4515,13 @@ void PaintMainWindow(HWND hwnd) {
             // Description
             int y = divY + g_app.S(14);
             SelectObject(hdc, g_app.hFontBold);
-            SetTextColor(hdc, Palette::TextPrimary);
+            SetTextColor(hdc, g_theme.textPrimary);
             RECT rcDh = { iconX, y, textRight, y + g_app.S(20) };
             DrawTextW(hdc, L"概要", -1, &rcDh, DT_LEFT | DT_SINGLELINE);
             y += g_app.S(22);
 
             SelectObject(hdc, g_app.hFontNormal);
-            SetTextColor(hdc, Palette::TextBody);
+            SetTextColor(hdc, g_theme.textBody);
             int descMaxH = std::max(g_app.S(48), static_cast<int>(g_app.rcCatRightCard.bottom) - g_app.S(180) - y);
             RECT rcDesc = { iconX, y, textRight, y + descMaxH };
             DrawTextW(hdc, e.description.empty() ? L"説明文はありません。" : e.description.c_str(),
@@ -3558,14 +4543,14 @@ void PaintMainWindow(HWND hwnd) {
                 info += L"URL: " + e.downloadUrl;
 
                 SelectObject(hdc, g_app.hFontSmall);
-                SetTextColor(hdc, Palette::TextMuted);
+                SetTextColor(hdc, g_theme.textMuted);
                 RECT rcInfo = { iconX, y, textRight, g_app.rcCatRightCard.bottom - g_app.S(58) };
                 DrawTextW(hdc, info.c_str(), -1, &rcInfo, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
             }
             SelectObject(hdc, oldFont);
         } else {
             oldFont = static_cast<HFONT>(SelectObject(hdc, g_app.hFontTitle));
-            SetTextColor(hdc, Palette::TextMuted);
+            SetTextColor(hdc, g_theme.textMuted);
             RECT rcEmpty = g_app.rcCatRightCard;
             InflateRect(&rcEmpty, -g_app.S(24), -g_app.S(20));
             DrawTextW(hdc, L"左のカタログから Mod を選択してください", -1, &rcEmpty, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -3598,15 +4583,20 @@ void StartSelfUpdateCheck(bool silent) {
 
     g_app.checkingSelfUpdate = true;
     g_app.selfUpdateSilent = silent;
-    if (g_app.hwndBtnCheckUpdate) EnableWindow(g_app.hwndBtnCheckUpdate, FALSE);
+    if (g_app.hwndBtnCheckUpdate) {
+        EnableWindow(g_app.hwndBtnCheckUpdate, FALSE);
+        InvalidateRect(g_app.hwndBtnCheckUpdate, nullptr, TRUE);
+    }
     if (!silent) SetStatus(L"EducationDLL の更新を確認しています...");
 
     HWND hwnd = g_app.hwndMain;
     g_app.selfUpdateThread = std::thread([hwnd, silent]() {
         auto* res = new AsyncSelfUpdateCheckResult();
         res->silent = silent;
-        res->ok = edudll::CheckForSelfUpdate(kEduDllRepo, kEduDllVersion, res->info, res->errMsg);
-        PostMessageW(hwnd, WM_APP_SELF_UPDATE_CHECK_DONE, 0, reinterpret_cast<LPARAM>(res));
+        res->ok = edudll::CheckForSelfUpdate(kEduDllRepo, kEduDllVersion, res->info, res->errMsg, &g_app.shuttingDown);
+        if (g_app.shuttingDown.load() || !PostMessageW(hwnd, WM_APP_SELF_UPDATE_CHECK_DONE, 0, reinterpret_cast<LPARAM>(res))) {
+            delete res;
+        }
     });
 }
 
@@ -3619,7 +4609,10 @@ void StartSelfUpdateDownload(const edudll::SelfUpdateInfo& info) {
     std::wstring zipPath = std::wstring(tempDirBuf) + L"EducationDLL_update.zip";
 
     g_app.downloadingSelfUpdate = true;
-    if (g_app.hwndBtnCheckUpdate) EnableWindow(g_app.hwndBtnCheckUpdate, FALSE);
+    if (g_app.hwndBtnCheckUpdate) {
+        EnableWindow(g_app.hwndBtnCheckUpdate, FALSE);
+        InvalidateRect(g_app.hwndBtnCheckUpdate, nullptr, TRUE);
+    }
     SetStatus(L"EducationDLL " + info.latestVersion + L" をダウンロードしています...");
 
     HWND hwnd = g_app.hwndMain;
@@ -3629,13 +4622,32 @@ void StartSelfUpdateDownload(const edudll::SelfUpdateInfo& info) {
         auto* res = new AsyncSelfUpdateDlResult();
         res->zipPath = zipPath;
         res->version = ver;
-        res->ok = edudll::DownloadFileWithProgress(url, zipPath, false, L"", nullptr, nullptr, res->errMsg);
+        auto lastPost = GetTickCount64();
+        res->ok = edudll::DownloadFileWithProgress(
+            url,
+            zipPath,
+            false,
+            L"",
+            [&](const edudll::DownloadProgress& prog) {
+                ULONGLONG now = GetTickCount64();
+                if (now - lastPost >= 100 || (prog.totalBytes > 0 && prog.bytesDownloaded >= prog.totalBytes)) {
+                    lastPost = now;
+                    auto* p = new edudll::DownloadProgress(prog);
+                    if (g_app.shuttingDown.load() || !PostMessageW(hwnd, WM_APP_SELF_UPDATE_PROGRESS, 0, reinterpret_cast<LPARAM>(p))) {
+                        delete p;
+                    }
+                }
+            },
+            &g_app.shuttingDown,
+            res->errMsg);
         if (res->ok && !edudll::IsValidZipFile(zipPath)) {
             DeleteFileW(zipPath.c_str());
             res->ok = false;
             res->errMsg = L"ダウンロードされたファイルは有効な ZIP アーカイブではありません。";
         }
-        PostMessageW(hwnd, WM_APP_SELF_UPDATE_DL_DONE, 0, reinterpret_cast<LPARAM>(res));
+        if (g_app.shuttingDown.load() || !PostMessageW(hwnd, WM_APP_SELF_UPDATE_DL_DONE, 0, reinterpret_cast<LPARAM>(res))) {
+            delete res;
+        }
     });
 }
 
@@ -3651,13 +4663,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             if (g_app.dpi == 0) g_app.dpi = 96;
             g_app.RecreateFonts();
 
-            g_app.hBrBg = CreateSolidBrush(Palette::Bg);
-            g_app.hBrCard = CreateSolidBrush(Palette::Surface);
-            g_app.hBrToolbar = CreateSolidBrush(Palette::Surface);
+            LoadThemeSetting();
+            g_app.RecreateThemeBrushes();
+            ApplyDarkTitleBarAndScrollbars(hwnd, g_theme.isDark);
 
             auto mkBtn = [&](const wchar_t* text, int id, DWORD extra = 0) {
                 HWND h = CreateWindowExW(0, L"BUTTON", text,
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | extra,
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW | extra,
                     0, 0, 100, 28, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_app.hInst, nullptr);
                 SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.hFontNormal), TRUE);
                 return h;
@@ -3675,6 +4687,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             g_app.hwndBtnOpenMods = mkBtn(L"mods フォルダ", IDC_BTN_OPEN_MODS);
             g_app.hwndBtnRefresh = mkBtn(L"再読み込み", IDC_BTN_REFRESH);
             g_app.hwndBtnCheckUpdate = mkBtn(L"更新確認", IDC_BTN_CHECK_UPDATE);
+            g_app.hwndBtnTheme = mkBtn(g_theme.isDark ? L"☀ ライト" : L"🌙 ダーク", IDC_BTN_THEME);
             g_app.hwndBtnLauncherCfg = mkBtn(L"設定", IDC_BTN_LAUNCHER_CFG);
             g_app.hwndBtnLaunchMc = mkOwnerBtn(L"▶ Minecraft 起動", IDC_BTN_LAUNCH_MC);
 
@@ -3799,11 +4812,15 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             SendMessageW(g_app.hwndStatusLabel, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.hFontSmall), TRUE);
 
             DragAcceptFiles(hwnd, TRUE);
+            ApplyThemeToApp();
             LoadLocalManifestNow();
             LayoutMainWindow();
             RefreshMods();
             RefreshManifestAsync(false);
             StartSelfUpdateCheck(true);
+            if (g_app.launchedAfterUpdate) {
+                SetStatus(L"✓ EducationDLL のアップデートが完了しました (v" + std::wstring(kEduDllVersion) + L")。");
+            }
             return 0;
         }
         case WM_DRAWITEM: {
@@ -3869,12 +4886,27 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             } else {
                 SendMessageW(g_app.hwndCatProgress, PBM_SETPOS, 0, 0);
                 std::wstring err = res ? res->errMsg : L"不明なエラー";
+                std::wstring modName = res ? res->modName : L"";
                 SetWindowTextW(g_app.hwndCatProgressLabel, L"ダウンロードに失敗しました。");
-                SetStatus(L"ダウンロードエラー: " + res->modName);
+                SetStatus(L"ダウンロードエラー: " + modName);
                 MessageBoxW(hwnd, (L"ダウンロードに失敗しました:\n\n" + err).c_str(),
                     L"EducationDLL - ダウンロードエラー", MB_OK | MB_ICONERROR);
             }
             UpdateCatalogDetailPane();
+            return 0;
+        }
+        case WM_APP_SELF_UPDATE_PROGRESS: {
+            std::unique_ptr<edudll::DownloadProgress> p(reinterpret_cast<edudll::DownloadProgress*>(lParam));
+            if (p) {
+                if (p->totalBytes > 0) {
+                    int pct = static_cast<int>(std::min<uint64_t>(100, (p->bytesDownloaded * 100) / p->totalBytes));
+                    SetStatus(L"EducationDLL アップデートをダウンロード中: " +
+                        edudll::FormatByteSize(p->bytesDownloaded) + L" / " +
+                        edudll::FormatByteSize(p->totalBytes) + L" (" + std::to_wstring(pct) + L"%)");
+                } else {
+                    SetStatus(L"EducationDLL アップデートをダウンロード中: " + edudll::FormatByteSize(p->bytesDownloaded));
+                }
+            }
             return 0;
         }
         case WM_APP_MANIFEST_DONE: {
@@ -3904,13 +4936,16 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             std::unique_ptr<AsyncSelfUpdateCheckResult> res(reinterpret_cast<AsyncSelfUpdateCheckResult*>(lParam));
             if (g_app.selfUpdateThread.joinable()) g_app.selfUpdateThread.join();
             g_app.checkingSelfUpdate = false;
-            if (g_app.hwndBtnCheckUpdate) EnableWindow(g_app.hwndBtnCheckUpdate, TRUE);
+            if (g_app.hwndBtnCheckUpdate) {
+                EnableWindow(g_app.hwndBtnCheckUpdate, TRUE);
+                InvalidateRect(g_app.hwndBtnCheckUpdate, nullptr, TRUE);
+            }
 
             if (!res || !res->ok) {
                 if (res && !res->silent) {
                     MessageBoxW(hwnd, (L"更新の確認に失敗しました:\n\n" + res->errMsg).c_str(),
                         L"EducationDLL - 更新確認", MB_OK | MB_ICONWARNING);
-                    SetStatus(L"更新の確認に失敗しました。");
+                    if (IsWindow(hwnd)) SetStatus(L"更新の確認に失敗しました。");
                 }
                 return 0;
             }
@@ -3921,7 +4956,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         (L"お使いの EducationDLL (v" + std::wstring(kEduDllVersion) + L") は最新版です。\n最新リリース: " +
                          res->info.latestVersion).c_str(),
                         L"EducationDLL - 更新確認", MB_OK | MB_ICONINFORMATION);
-                    SetStatus(L"EducationDLL は最新版です (v" + std::wstring(kEduDllVersion) + L")。");
+                    if (IsWindow(hwnd)) SetStatus(L"EducationDLL は最新版です (v" + std::wstring(kEduDllVersion) + L")。");
                 }
                 return 0;
             }
@@ -3929,6 +4964,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             // Update is available!
             if (g_app.hwndBtnCheckUpdate) {
                 SetWindowTextW(g_app.hwndBtnCheckUpdate, L"更新あり!");
+                InvalidateRect(g_app.hwndBtnCheckUpdate, nullptr, TRUE);
             }
             SetStatus(L"EducationDLL の新しいバージョン " + res->info.latestVersion + L" が利用可能です。");
 
@@ -3943,6 +4979,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 updMsg += L"\n\n今すぐ自動でダウンロードして更新しますか？\n"
                           L"（※ config.ini と mods フォルダの中身は保持されます）";
                 int ans = MessageBoxW(hwnd, updMsg.c_str(), L"EducationDLL - アップデート", MB_YESNO | MB_ICONINFORMATION);
+                if (!IsWindow(hwnd)) return 0;
                 if (ans == IDYES) {
                     StartSelfUpdateDownload(res->info);
                 }
@@ -3951,6 +4988,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     (L"新しいバージョン " + res->info.latestVersion +
                      L" が公開されていますが、配布 ZIP アセットが見つかりませんでした。\nリリースページを開きますか？").c_str(),
                     L"EducationDLL - アップデート", MB_YESNO | MB_ICONINFORMATION);
+                if (!IsWindow(hwnd)) return 0;
                 if (ans == IDYES) {
                     ShellExecuteW(hwnd, L"open", res->info.releaseUrl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
                 }
@@ -4000,35 +5038,40 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     size_t row = static_cast<size_t>(cd->nmcd.dwItemSpec);
                     if (hdr->idFrom == IDC_MOD_LIST && row < g_app.filteredIndices.size()) {
                         const auto& m = g_app.allMods[g_app.filteredIndices[row]];
-                        if (!m.enabled) {
-                            cd->clrText = Palette::TextMuted;
+                        cd->clrTextBk = g_theme.listBg;
+                        if (!m.probeError.empty() && cd->iSubItem == 3) {
+                            cd->clrText = g_theme.danger;
+                        } else if (!m.enabled) {
+                            cd->clrText = g_theme.textMuted;
                         } else if (cd->iSubItem == 3 && m.hasUpdate) {
-                            cd->clrText = Palette::Amber;
+                            cd->clrText = g_theme.amber;
                         } else if (cd->iSubItem == 3 && m.enabled) {
-                            cd->clrText = Palette::LaunchHov;
+                            cd->clrText = g_theme.greenFg;
                         } else if (cd->iSubItem == 2 && m.SupportsApi()) {
-                            cd->clrText = Palette::Primary;
+                            cd->clrText = g_theme.primary;
                         } else {
-                            cd->clrText = Palette::TextPrimary;
+                            cd->clrText = g_theme.textPrimary;
                         }
                         return CDRF_DODEFAULT;
                     }
                     if (hdr->idFrom == IDC_CAT_LIST && row < g_app.catFilteredIndices.size()) {
+                        cd->clrTextBk = g_theme.listBg;
                         if (cd->iSubItem == 3) {
                             const auto& e = g_app.manifest.mods[g_app.catFilteredIndices[row]];
                             int instIdx = FindInstalledIndexForManifest(e);
                             if (instIdx >= 0) {
                                 const auto& m = g_app.allMods[static_cast<size_t>(instIdx)];
-                                if (!m.version.empty() && m.version != L"-" && edudll::CompareVersions(m.version, e.version) < 0) {
-                                    cd->clrText = Palette::Amber;
+                                if (!m.version.empty() && m.version != L"-" && !e.version.empty() &&
+                                    edudll::CompareVersions(m.version, e.version) < 0) {
+                                    cd->clrText = g_theme.amber;
                                 } else {
-                                    cd->clrText = Palette::LaunchHov;
+                                    cd->clrText = g_theme.greenFg;
                                 }
                             } else {
-                                cd->clrText = Palette::TextMuted;
+                                cd->clrText = g_theme.textMuted;
                             }
                         } else {
-                            cd->clrText = Palette::TextPrimary;
+                            cd->clrText = g_theme.textPrimary;
                         }
                         return CDRF_DODEFAULT;
                     }
@@ -4165,6 +5208,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                         if (g_app.activeTab != ActiveTab::Installed) {
                             g_app.activeTab = ActiveTab::Installed;
                             LayoutMainWindow();
+                            UpdateRightPaneForSelection();
                         }
                         return 0;
                     case IDC_TAB_CATALOG:
@@ -4174,6 +5218,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                             LayoutMainWindow();
                         }
                         return 0;
+                    case IDC_BTN_THEME: {
+                        g_app.themeMode = g_theme.isDark ? ThemeMode::Light : ThemeMode::Dark;
+                        SaveThemeSetting();
+                        ApplyThemeToApp();
+                        SetStatus(g_theme.isDark ? L"ダークモードに切り替えました。" : L"ライトモードに切り替えました。");
+                        return 0;
+                    }
                     case IDC_BTN_ADD_MOD:
                         HandleAddModButton();
                         return 0;
@@ -4313,31 +5364,51 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
             break;
         }
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(hdc, g_theme.textPrimary);
+            SetBkColor(hdc, g_theme.controlBg);
+            return reinterpret_cast<LRESULT>(g_app.hBrControl);
+        }
+        case WM_CTLCOLORBTN: {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, g_theme.textPrimary);
+            return reinterpret_cast<LRESULT>(g_app.hBrBg);
+        }
         case WM_CTLCOLORSTATIC: {
             HDC hdc = reinterpret_cast<HDC>(wParam);
             HWND hCtrl = reinterpret_cast<HWND>(lParam);
             SetBkMode(hdc, TRANSPARENT);
             if (hCtrl == g_app.hwndCfgStatus) {
-                SetTextColor(hdc, g_app.configDirty ? Palette::Amber : Palette::LaunchHov);
+                SetTextColor(hdc, g_app.configDirty ? g_theme.amber : g_theme.greenFg);
                 return reinterpret_cast<LRESULT>(g_app.hBrCard);
             }
             if (hCtrl == g_app.hwndManifestSrcLabel) {
-                SetTextColor(hdc, Palette::TextMuted);
+                SetTextColor(hdc, g_theme.textMuted);
                 return reinterpret_cast<LRESULT>(g_app.hBrToolbar);
             }
             if (hCtrl == g_app.hwndCatProgressLabel) {
-                SetTextColor(hdc, Palette::TextBody);
+                SetTextColor(hdc, g_theme.textBody);
                 return reinterpret_cast<LRESULT>(g_app.hBrCard);
             }
-            SetTextColor(hdc, Palette::TextBody);
+            SetTextColor(hdc, g_theme.textBody);
             return reinterpret_cast<LRESULT>(g_app.hBrBg);
+        }
+        case WM_SETTINGCHANGE: {
+            if (g_app.themeMode == ThemeMode::System && lParam &&
+                _wcsicmp(reinterpret_cast<const wchar_t*>(lParam), L"ImmersiveColorSet") == 0) {
+                ApplyThemeToApp();
+            }
+            return 0;
         }
         case WM_PAINT:
             PaintMainWindow(hwnd);
             return 0;
         case WM_GETMINMAXINFO: {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
-            mmi->ptMinTrackSize.x = g_app.S(840);
+            mmi->ptMinTrackSize.x = g_app.S(900);
             mmi->ptMinTrackSize.y = g_app.S(540);
             return 0;
         }
@@ -4354,6 +5425,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
+            g_app.shuttingDown.store(true);
             g_app.cancelDownload.store(true);
             if (g_app.downloadThread.joinable()) g_app.downloadThread.join();
             if (g_app.manifestThread.joinable()) g_app.manifestThread.join();
@@ -4368,6 +5440,11 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             if (g_app.hBrBg) DeleteObject(g_app.hBrBg);
             if (g_app.hBrCard) DeleteObject(g_app.hBrCard);
             if (g_app.hBrToolbar) DeleteObject(g_app.hBrToolbar);
+            if (g_app.hBrControl) DeleteObject(g_app.hBrControl);
+            if (g_app.hBrList) DeleteObject(g_app.hBrList);
+            if (g_app.hBrInfoNote) DeleteObject(g_app.hBrInfoNote);
+            if (g_app.hBrInfoTip) DeleteObject(g_app.hBrInfoTip);
+            if (g_app.hBrInfoWarn) DeleteObject(g_app.hBrInfoWarn);
             PostQuitMessage(0);
             return 0;
     }
@@ -4391,6 +5468,9 @@ int RunVerifyApiMode(const std::wstring& modsDir, const std::wstring& outPath) {
             << " | name=" << WideToUtf8(m.name)
             << " | version=" << WideToUtf8(m.version)
             << " | author=" << WideToUtf8(m.author) << "\n";
+        if (!m.probeError.empty()) {
+            oss << "  probeError=" << WideToUtf8(m.probeError) << "\n";
+        }
         if (m.HasDeclarativeConfig()) {
             std::vector<ConfigItem> items;
             bool ok = LoadModConfigSchema(m, items);
@@ -4454,6 +5534,36 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int nCmdShow) {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv) {
         for (int i = 1; i < argc; ++i) {
+            if (wcscmp(argv[i], L"--worker-probe") == 0 && i + 3 < argc) {
+                std::wstring dll = argv[i + 1];
+                std::wstring mdir = argv[i + 2];
+                std::wstring out = argv[i + 3];
+                LocalFree(argv);
+                return RunWorkerProbeMode(dll, mdir, out);
+            }
+            if (wcscmp(argv[i], L"--worker-save") == 0 && i + 3 < argc) {
+                std::wstring dll = argv[i + 1];
+                std::wstring inF = argv[i + 2];
+                std::wstring outF = argv[i + 3];
+                LocalFree(argv);
+                return RunWorkerSaveMode(dll, inF, outF);
+            }
+            if (wcscmp(argv[i], L"--worker-reset") == 0 && i + 2 < argc) {
+                std::wstring dll = argv[i + 1];
+                std::wstring outF = argv[i + 2];
+                LocalFree(argv);
+                return RunWorkerResetMode(dll, outF);
+            }
+            if (wcscmp(argv[i], L"--apply-update") == 0 && i + 3 < argc) {
+                DWORD pid = static_cast<DWORD>(wcstoul(argv[i + 1], nullptr, 10));
+                std::wstring zip = argv[i + 2];
+                std::wstring instDir = argv[i + 3];
+                LocalFree(argv);
+                return edudll::RunSelfUpdateApplier(pid, zip, instDir);
+            }
+            if (wcscmp(argv[i], L"--updated") == 0) {
+                g_app.launchedAfterUpdate = true;
+            }
             if (wcscmp(argv[i], L"--verify-api") == 0) {
                 std::wstring outFile = (i + 1 < argc) ? argv[i + 1] : L"";
                 LocalFree(argv);

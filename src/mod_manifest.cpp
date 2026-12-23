@@ -233,9 +233,12 @@ bool HttpGetToSink(
 
     WinHttpSetTimeouts(hSession.get(), 10000, 10000, 15000, 30000);
 
-    // Enable TLS 1.2 / 1.3
+    // Enable TLS 1.2 / 1.3 (fallback to TLS 1.2 on older Windows 10 builds)
     DWORD secProtocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-    WinHttpSetOption(hSession.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtocols, sizeof(secProtocols));
+    if (!WinHttpSetOption(hSession.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtocols, sizeof(secProtocols))) {
+        secProtocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+        WinHttpSetOption(hSession.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtocols, sizeof(secProtocols));
+    }
 
     WinHttpHandle hConnect(WinHttpConnect(hSession.get(), purl.host.c_str(), purl.port, 0));
     if (!hConnect) {
@@ -260,7 +263,17 @@ bool HttpGetToSink(
     DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(hRequest.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
 
-    if (!WinHttpSendRequest(hRequest.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+    std::wstring extraHeaders;
+    if (ToLowerW(purl.host) == L"api.github.com") {
+        extraHeaders = L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n";
+    }
+
+    if (!WinHttpSendRequest(
+            hRequest.get(),
+            extraHeaders.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : extraHeaders.c_str(),
+            extraHeaders.empty() ? 0 : static_cast<DWORD>(extraHeaders.size()),
+            WINHTTP_NO_REQUEST_DATA,
+            0, 0, 0)) {
         outErr = WinHttpErrorMessage(L"リクエストの送信に失敗しました", GetLastError());
         return false;
     }
@@ -353,6 +366,98 @@ bool HttpGetToSink(
     return true;
 }
 
+// Sends a HEAD request following redirects and returns the final URL and Content-Length.
+bool HttpHeadProbe(const std::wstring& url, std::wstring& outFinalUrl, uint64_t& outContentLength, std::wstring& outErr) {
+    outFinalUrl.clear();
+    outContentLength = 0;
+
+    ParsedUrl purl;
+    if (!CrackHttpUrl(url, purl, outErr)) return false;
+
+    WinHttpHandle hSession(WinHttpOpen(
+        kUserAgent,
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        WINHTTP_NO_PROXY_NAME,
+        WINHTTP_NO_PROXY_BYPASS,
+        0));
+    if (!hSession) {
+        outErr = WinHttpErrorMessage(L"HTTP セッションの初期化に失敗しました", GetLastError());
+        return false;
+    }
+    WinHttpSetTimeouts(hSession.get(), 10000, 10000, 15000, 15000);
+    DWORD secProtocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    if (!WinHttpSetOption(hSession.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtocols, sizeof(secProtocols))) {
+        secProtocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+        WinHttpSetOption(hSession.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &secProtocols, sizeof(secProtocols));
+    }
+
+    WinHttpHandle hConnect(WinHttpConnect(hSession.get(), purl.host.c_str(), purl.port, 0));
+    if (!hConnect) {
+        outErr = WinHttpErrorMessage(L"サーバーへの接続に失敗しました", GetLastError());
+        return false;
+    }
+
+    DWORD reqFlags = purl.isHttps ? WINHTTP_FLAG_SECURE : 0;
+    WinHttpHandle hRequest(WinHttpOpenRequest(
+        hConnect.get(),
+        L"HEAD",
+        purl.pathAndQuery.c_str(),
+        nullptr,
+        WINHTTP_NO_REFERER,
+        WINHTTP_DEFAULT_ACCEPT_TYPES,
+        reqFlags));
+    if (!hRequest) {
+        outErr = WinHttpErrorMessage(L"HTTP リクエストの作成に失敗しました", GetLastError());
+        return false;
+    }
+
+    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(hRequest.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
+
+    if (!WinHttpSendRequest(hRequest.get(), WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        !WinHttpReceiveResponse(hRequest.get(), nullptr)) {
+        outErr = WinHttpErrorMessage(L"サーバーへの問い合わせに失敗しました", GetLastError());
+        return false;
+    }
+
+    DWORD statusCode = 0;
+    DWORD statusSize = sizeof(statusCode);
+    if (!WinHttpQueryHeaders(hRequest.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX) ||
+        statusCode < 200 || statusCode >= 300) {
+        outErr = L"サーバーからエラー応答が返されました (HTTP " + std::to_wstring(statusCode) + L")";
+        return false;
+    }
+
+    DWORD urlBufBytes = 0;
+    WinHttpQueryOption(hRequest.get(), WINHTTP_OPTION_URL, nullptr, &urlBufBytes);
+    if (urlBufBytes > 0) {
+        std::wstring buf(urlBufBytes / sizeof(wchar_t), L'\0');
+        if (WinHttpQueryOption(hRequest.get(), WINHTTP_OPTION_URL, buf.data(), &urlBufBytes)) {
+            while (!buf.empty() && buf.back() == L'\0') buf.pop_back();
+            outFinalUrl = std::move(buf);
+        }
+    }
+
+    wchar_t lenBuf[64]{};
+    DWORD lenBufSize = sizeof(lenBuf);
+    if (WinHttpQueryHeaders(hRequest.get(), WINHTTP_QUERY_CONTENT_LENGTH,
+            WINHTTP_HEADER_NAME_BY_INDEX, lenBuf, &lenBufSize, WINHTTP_NO_HEADER_INDEX)) {
+        outContentLength = _wcstoui64(lenBuf, nullptr, 10);
+    }
+    return true;
+}
+
+std::wstring ExtractTagFromReleaseUrl(const std::wstring& finalUrl) {
+    const std::wstring marker = L"/releases/tag/";
+    size_t pos = finalUrl.find(marker);
+    if (pos == std::wstring::npos) return {};
+    std::wstring tag = finalUrl.substr(pos + marker.size());
+    size_t endPos = tag.find_first_of(L"?#/");
+    if (endPos != std::wstring::npos) tag = tag.substr(0, endPos);
+    return TrimW(tag);
+}
+
 std::vector<int> ParseVersionParts(const std::wstring& v) {
     std::vector<int> parts;
     size_t i = 0;
@@ -419,8 +524,9 @@ static std::wstring StripLeadingV(std::wstring v) {
     return v;
 }
 
-void ResolveManifestLatestReleases(ModManifest& manifest) {
+void ResolveManifestLatestReleases(ModManifest& manifest, std::atomic<bool>* cancelFlag) {
     for (auto& e : manifest.mods) {
+        if (cancelFlag && cancelFlag->load()) return;
         if (e.repo.empty()) continue;
 
         std::wstring apiUrl = L"https://api.github.com/repos/" + e.repo + L"/releases/latest";
@@ -434,32 +540,46 @@ void ResolveManifestLatestReleases(ModManifest& manifest) {
                 return true;
             },
             nullptr,
-            nullptr,
+            cancelFlag,
             err);
-        if (!ok) continue;
+        if (ok) {
+            json::Value root;
+            std::string parseErr;
+            if (json::Parse(body, root, parseErr) && root.IsObject()) {
+                std::wstring tag = TrimW(Utf8ToWide(root.GetString("tag_name", "")));
+                if (!tag.empty()) {
+                    e.version = StripLeadingV(tag);
+                    e.versionResolved = true;
+                }
 
-        json::Value root;
-        std::string parseErr;
-        if (!json::Parse(body, root, parseErr) || !root.IsObject()) continue;
-
-        std::wstring tag = TrimW(Utf8ToWide(root.GetString("tag_name", "")));
-        if (!tag.empty()) {
-            e.version = StripLeadingV(tag);
-            e.versionResolved = true;
+                std::wstring targetFileLower = ToLowerW(e.fileName);
+                if (const json::Value* assets = root.Get("assets"); assets && assets->IsArray()) {
+                    for (const auto& a : assets->arrVal) {
+                        if (!a.IsObject()) continue;
+                        std::wstring assetName = TrimW(Utf8ToWide(a.GetString("name", "")));
+                        if (ToLowerW(assetName) == targetFileLower) {
+                            std::wstring url = TrimW(Utf8ToWide(a.GetString("browser_download_url", "")));
+                            if (!url.empty()) e.downloadUrl = url;
+                            int64_t sz = a.GetInt("size", 0);
+                            if (sz > 0) e.sizeBytes = static_cast<uint64_t>(sz);
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
         }
 
-        std::wstring targetFileLower = ToLowerW(e.fileName);
-        if (const json::Value* assets = root.Get("assets"); assets && assets->IsArray()) {
-            for (const auto& a : assets->arrVal) {
-                if (!a.IsObject()) continue;
-                std::wstring assetName = TrimW(Utf8ToWide(a.GetString("name", "")));
-                if (ToLowerW(assetName) == targetFileLower) {
-                    std::wstring url = TrimW(Utf8ToWide(a.GetString("browser_download_url", "")));
-                    if (!url.empty()) e.downloadUrl = url;
-                    int64_t sz = a.GetInt("size", 0);
-                    if (sz > 0) e.sizeBytes = static_cast<uint64_t>(sz);
-                    break;
-                }
+        // Fallback when GitHub API rate-limits: resolve /releases/latest redirect
+        if (cancelFlag && cancelFlag->load()) return;
+        std::wstring finalUrl;
+        uint64_t dummyLen = 0;
+        std::wstring probeErr;
+        if (HttpHeadProbe(L"https://github.com/" + e.repo + L"/releases/latest", finalUrl, dummyLen, probeErr)) {
+            std::wstring tag = ExtractTagFromReleaseUrl(finalUrl);
+            if (!tag.empty()) {
+                e.version = StripLeadingV(tag);
+                e.versionResolved = true;
             }
         }
     }
@@ -668,11 +788,13 @@ bool CheckForSelfUpdate(
     const std::wstring& ownerRepo,
     const std::wstring& currentVersion,
     SelfUpdateInfo& outInfo,
-    std::wstring& outErr) {
+    std::wstring& outErr,
+    std::atomic<bool>* cancelFlag) {
     outInfo = {};
     std::wstring apiUrl = L"https://api.github.com/repos/" + ownerRepo + L"/releases/latest";
 
     std::string body;
+    std::wstring apiErr;
     bool ok = HttpGetToSink(
         apiUrl,
         2u * 1024u * 1024u,
@@ -681,45 +803,85 @@ bool CheckForSelfUpdate(
             return true;
         },
         nullptr,
-        nullptr,
-        outErr);
-    if (!ok) {
-        return false;
-    }
+        cancelFlag,
+        apiErr);
 
-    json::Value root;
-    std::string parseErr;
-    if (!json::Parse(body, root, parseErr) || !root.IsObject()) {
-        outErr = L"リリース情報の解析に失敗しました。";
-        return false;
-    }
+    if (ok) {
+        json::Value root;
+        std::string parseErr;
+        if (json::Parse(body, root, parseErr) && root.IsObject()) {
+            std::wstring tag = TrimW(Utf8ToWide(root.GetString("tag_name", "")));
+            if (!tag.empty()) {
+                outInfo.latestVersion = tag;
+                outInfo.releaseUrl = TrimW(Utf8ToWide(root.GetString("html_url", "")));
+                outInfo.releaseNotes = Utf8ToWide(root.GetString("body", ""));
 
-    std::wstring tag = TrimW(Utf8ToWide(root.GetString("tag_name", "")));
-    if (tag.empty()) {
-        outErr = L"最新リリースのタグが見つかりませんでした。";
-        return false;
-    }
+                if (const json::Value* assets = root.Get("assets"); assets && assets->IsArray()) {
+                    for (const auto& a : assets->arrVal) {
+                        if (!a.IsObject()) continue;
+                        std::wstring name = TrimW(Utf8ToWide(a.GetString("name", "")));
+                        std::wstring nameLower = ToLowerW(name);
+                        if (nameLower.size() > 4 && nameLower.substr(nameLower.size() - 4) == L".zip") {
+                            outInfo.assetName = name;
+                            outInfo.downloadUrl = TrimW(Utf8ToWide(a.GetString("browser_download_url", "")));
+                            int64_t sz = a.GetInt("size", 0);
+                            outInfo.assetSize = (sz > 0) ? static_cast<uint64_t>(sz) : 0;
+                            break;
+                        }
+                    }
+                }
 
-    outInfo.latestVersion = tag;
-    outInfo.releaseUrl = TrimW(Utf8ToWide(root.GetString("html_url", "")));
-    outInfo.releaseNotes = Utf8ToWide(root.GetString("body", ""));
-
-    if (const json::Value* assets = root.Get("assets"); assets && assets->IsArray()) {
-        for (const auto& a : assets->arrVal) {
-            if (!a.IsObject()) continue;
-            std::wstring name = TrimW(Utf8ToWide(a.GetString("name", "")));
-            std::wstring nameLower = ToLowerW(name);
-            if (nameLower.size() > 4 && nameLower.substr(nameLower.size() - 4) == L".zip") {
-                outInfo.assetName = name;
-                outInfo.downloadUrl = TrimW(Utf8ToWide(a.GetString("browser_download_url", "")));
-                int64_t sz = a.GetInt("size", 0);
-                outInfo.assetSize = (sz > 0) ? static_cast<uint64_t>(sz) : 0;
-                break;
+                outInfo.updateAvailable = (CompareVersions(currentVersion, outInfo.latestVersion) < 0);
+                return true;
             }
         }
     }
 
+    if (cancelFlag && cancelFlag->load()) {
+        outErr = L"更新確認がキャンセルされました。";
+        return false;
+    }
+
+    // Fallback: follow https://github.com/<owner>/<repo>/releases/latest redirect (not subject to API rate limit)
+    std::wstring finalUrl;
+    uint64_t dummyLen = 0;
+    std::wstring probeErr;
+    if (!HttpHeadProbe(L"https://github.com/" + ownerRepo + L"/releases/latest", finalUrl, dummyLen, probeErr)) {
+        outErr = !apiErr.empty() ? apiErr : probeErr;
+        return false;
+    }
+
+    std::wstring tag = ExtractTagFromReleaseUrl(finalUrl);
+    if (tag.empty()) {
+        outErr = !apiErr.empty() ? apiErr : L"最新リリースのタグを取得できませんでした。";
+        return false;
+    }
+
+    outInfo.latestVersion = tag;
+    outInfo.releaseUrl = finalUrl;
     outInfo.updateAvailable = (CompareVersions(currentVersion, outInfo.latestVersion) < 0);
+
+    // Probe standard release zip asset name
+    size_t slash = ownerRepo.find(L'/');
+    std::wstring repoName = (slash != std::wstring::npos) ? ownerRepo.substr(slash + 1) : L"EducationDLL";
+    std::wstring candidates[] = {
+        repoName + L"-" + tag + L"-windows-x64.zip",
+        repoName + L"-" + StripLeadingV(tag) + L"-windows-x64.zip",
+        repoName + L"-windows-x64.zip",
+    };
+    for (const auto& candName : candidates) {
+        std::wstring candUrl = L"https://github.com/" + ownerRepo + L"/releases/download/" + tag + L"/" + candName;
+        std::wstring resolvedUrl;
+        uint64_t assetSize = 0;
+        std::wstring headErr;
+        if (HttpHeadProbe(candUrl, resolvedUrl, assetSize, headErr)) {
+            outInfo.assetName = candName;
+            outInfo.downloadUrl = candUrl;
+            outInfo.assetSize = assetSize;
+            break;
+        }
+    }
+
     return true;
 }
 
@@ -735,23 +897,161 @@ bool IsValidZipFile(const std::wstring& filePath) {
 
 namespace {
 
-std::wstring EscapePsSingleQuote(const std::wstring& s) {
-    std::wstring out;
-    out.reserve(s.size() + 8);
-    for (wchar_t c : s) {
-        if (c == L'\'') out += L"''";
-        else out.push_back(c);
-    }
-    return out;
+bool FileExistsLocal(const std::wstring& path) {
+    DWORD attr = GetFileAttributesW(path.c_str());
+    return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) == 0);
 }
 
-std::string WideToUtf8Local(const std::wstring& w) {
-    if (w.empty()) return {};
-    int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    if (len <= 0) return {};
-    std::string out(static_cast<size_t>(len), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
-    return out;
+bool DirExistsLocal(const std::wstring& path) {
+    DWORD attr = GetFileAttributesW(path.c_str());
+    return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
+}
+
+void EnsureDirRecursive(const std::wstring& dir) {
+    if (dir.empty() || DirExistsLocal(dir)) return;
+    size_t pos = dir.find_last_of(L"\\/");
+    if (pos != std::wstring::npos && pos > 2) {
+        EnsureDirRecursive(dir.substr(0, pos));
+    }
+    CreateDirectoryW(dir.c_str(), nullptr);
+}
+
+void DeleteDirectoryRecursive(const std::wstring& dir) {
+    if (!DirExistsLocal(dir)) return;
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (hFind != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            std::wstring child = dir + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                DeleteDirectoryRecursive(child);
+            } else {
+                SetFileAttributesW(child.c_str(), FILE_ATTRIBUTE_NORMAL);
+                DeleteFileW(child.c_str());
+            }
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    }
+    RemoveDirectoryW(dir.c_str());
+}
+
+bool RunHiddenProcessWait(const std::wstring& cmdLine, DWORD timeoutMs, DWORD& outExitCode) {
+    outExitCode = 1;
+    std::wstring mutableCmd = cmdLine;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(
+        nullptr,
+        mutableCmd.data(),
+        nullptr,
+        nullptr,
+        FALSE,
+        CREATE_NO_WINDOW,
+        nullptr,
+        nullptr,
+        &si,
+        &pi);
+    if (!ok) return false;
+    DWORD wait = WaitForSingleObject(pi.hProcess, timeoutMs);
+    if (wait == WAIT_OBJECT_0) {
+        GetExitCodeProcess(pi.hProcess, &outExitCode);
+    } else {
+        TerminateProcess(pi.hProcess, 1);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (wait == WAIT_OBJECT_0 && outExitCode == 0);
+}
+
+bool ExtractZipFile(const std::wstring& zipPath, const std::wstring& extractDir, std::wstring& outErr) {
+    DeleteDirectoryRecursive(extractDir);
+    EnsureDirRecursive(extractDir);
+
+    // 1. Try Windows 10/11 built-in tar.exe (fast, no PowerShell startup latency)
+    DWORD exitCode = 1;
+    std::wstring tarCmd = L"tar.exe -xf \"" + zipPath + L"\" -C \"" + extractDir + L"\"";
+    if (RunHiddenProcessWait(tarCmd, 60000, exitCode)) {
+        return true;
+    }
+
+    // 2. Fallback to PowerShell Expand-Archive
+    auto escapePs = [](const std::wstring& s) {
+        std::wstring out;
+        for (wchar_t c : s) {
+            if (c == L'\'') out += L"''";
+            else out.push_back(c);
+        }
+        return out;
+    };
+    std::wstring psCmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command \""
+                         L"Expand-Archive -LiteralPath '" + escapePs(zipPath) +
+                         L"' -DestinationPath '" + escapePs(extractDir) + L"' -Force\"";
+    if (RunHiddenProcessWait(psCmd, 180000, exitCode)) {
+        return true;
+    }
+
+    outErr = L"ZIP ファイルの展開に失敗しました (exit=" + std::to_wstring(exitCode) + L")。";
+    return false;
+}
+
+bool CopyDirectoryUpdating(const std::wstring& srcRoot, const std::wstring& relDir, const std::wstring& installDir, std::wstring& outErr) {
+    std::wstring curSrc = relDir.empty() ? srcRoot : (srcRoot + L"\\" + relDir);
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileW((curSrc + L"\\*").c_str(), &fd);
+    if (hFind == INVALID_HANDLE_VALUE) return true;
+
+    bool allOk = true;
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        std::wstring rel = relDir.empty() ? std::wstring(fd.cFileName) : (relDir + L"\\" + fd.cFileName);
+        std::wstring relLower = ToLowerW(rel);
+
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            // Preserve user's mods/ folder
+            if (relLower == L"mods") continue;
+            if (!CopyDirectoryUpdating(srcRoot, rel, installDir, outErr)) {
+                allOk = false;
+                break;
+            }
+        } else {
+            // Preserve existing user config.ini
+            if (relLower == L"config.ini" && FileExistsLocal(installDir + L"\\config.ini")) {
+                continue;
+            }
+            if (relLower.rfind(L"mods\\", 0) == 0) {
+                continue;
+            }
+            std::wstring srcFile = srcRoot + L"\\" + rel;
+            std::wstring dstFile = installDir + L"\\" + rel;
+            size_t slash = dstFile.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) {
+                EnsureDirRecursive(dstFile.substr(0, slash));
+            }
+            bool copied = false;
+            DWORD lastErr = 0;
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                SetFileAttributesW(dstFile.c_str(), FILE_ATTRIBUTE_NORMAL);
+                if (CopyFileW(srcFile.c_str(), dstFile.c_str(), FALSE)) {
+                    copied = true;
+                    break;
+                }
+                lastErr = GetLastError();
+                Sleep(250);
+            }
+            if (!copied) {
+                outErr = L"ファイルの更新に失敗しました:\n" + dstFile + L"\n(エラーコード: " + std::to_wstring(lastErr) + L")";
+                allOk = false;
+                break;
+            }
+        }
+    } while (FindNextFileW(hFind, &fd));
+
+    FindClose(hFind);
+    return allOk;
 }
 
 } // namespace
@@ -768,77 +1068,117 @@ bool LaunchSelfUpdaterFromZip(
         return false;
     }
     std::wstring tempDir(tempDirBuf, tlen);
-    std::wstring scriptPath = tempDir + L"edudll_apply_update.ps1";
-    std::wstring extractDir = tempDir + L"edudll_update_extract";
 
-    std::wstring script;
-    script += L"$ErrorActionPreference = 'Stop'\r\n";
-    script += L"$targetPid = " + std::to_wstring(currentPid) + L"\r\n";
-    script += L"$zipPath = '" + EscapePsSingleQuote(zipPath) + L"'\r\n";
-    script += L"$extractDir = '" + EscapePsSingleQuote(extractDir) + L"'\r\n";
-    script += L"$installDir = '" + EscapePsSingleQuote(installDir) + L"'\r\n";
-    script += L"for ($i = 0; $i -lt 40; $i++) {\r\n";
-    script += L"    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }\r\n";
-    script += L"    Start-Sleep -Milliseconds 250\r\n";
-    script += L"}\r\n";
-    script += L"Start-Sleep -Milliseconds 300\r\n";
-    script += L"if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }\r\n";
-    script += L"Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force\r\n";
-    script += L"$srcRoot = $extractDir\r\n";
-    script += L"$entries = @(Get-ChildItem -Path $extractDir)\r\n";
-    script += L"if ($entries.Count -eq 1 -and $entries[0].PSIsContainer) { $srcRoot = $entries[0].FullName }\r\n";
-    script += L"Get-ChildItem -Path $srcRoot -Recurse -File | ForEach-Object {\r\n";
-    script += L"    $rel = $_.FullName.Substring($srcRoot.Length).TrimStart('\\')\r\n";
-    script += L"    $relLower = $rel.ToLowerInvariant()\r\n";
-    script += L"    # Preserve user config.ini and mods/ contents\r\n";
-    script += L"    if ($relLower -eq 'config.ini' -and (Test-Path (Join-Path $installDir 'config.ini'))) { return }\r\n";
-    script += L"    if ($relLower.StartsWith('mods\\')) { return }\r\n";
-    script += L"    $dst = Join-Path $installDir $rel\r\n";
-    script += L"    $dstDir = Split-Path -Parent $dst\r\n";
-    script += L"    if (-not (Test-Path $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }\r\n";
-    script += L"    Copy-Item -Path $_.FullName -Destination $dst -Force\r\n";
-    script += L"}\r\n";
-    script += L"Remove-Item -Recurse -Force $extractDir -ErrorAction SilentlyContinue\r\n";
-    script += L"Remove-Item -Force $zipPath -ErrorAction SilentlyContinue\r\n";
-    script += L"$optExe = Join-Path $installDir 'option.exe'\r\n";
-    script += L"if (Test-Path $optExe) { Start-Process -FilePath $optExe -WorkingDirectory $installDir }\r\n";
-    script += L"Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue\r\n";
-
-    std::ofstream ofs(scriptPath, std::ios::binary | std::ios::trunc);
-    if (!ofs) {
-        outErr = L"アップデータスクリプトの作成に失敗しました。";
+    wchar_t selfExeBuf[MAX_PATH * 4]{};
+    DWORD slen = GetModuleFileNameW(nullptr, selfExeBuf, static_cast<DWORD>(_countof(selfExeBuf)));
+    if (slen == 0 || slen >= _countof(selfExeBuf)) {
+        outErr = L"実行ファイルパスの取得に失敗しました。";
         return false;
     }
-    // Write UTF-8 BOM so Windows PowerShell 5.1 reads UTF-8 paths cleanly
-    const unsigned char bom[] = { 0xEF, 0xBB, 0xBF };
-    ofs.write(reinterpret_cast<const char*>(bom), 3);
-    std::string utf8 = WideToUtf8Local(script);
-    ofs.write(utf8.data(), static_cast<std::streamsize>(utf8.size()));
-    ofs.close();
 
-    std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + scriptPath + L"\"";
+    std::wstring updaterExe = tempDir + L"EducationDLL_updater_" + std::to_wstring(currentPid) + L".exe";
+    if (!CopyFileW(selfExeBuf, updaterExe.c_str(), FALSE)) {
+        outErr = L"アップデータ実行ファイルの準備に失敗しました (エラーコード: " + std::to_wstring(GetLastError()) + L")";
+        return false;
+    }
+
+    std::wstring cmdLine = L"\"" + updaterExe + L"\" --apply-update " +
+                           std::to_wstring(currentPid) + L" \"" + zipPath + L"\" \"" + installDir + L"\"";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    std::wstring cmdLine = L"powershell.exe " + args;
     BOOL ok = CreateProcessW(
-        nullptr,
+        updaterExe.c_str(),
         cmdLine.data(),
         nullptr,
         nullptr,
         FALSE,
-        CREATE_NO_WINDOW | DETACHED_PROCESS,
+        0,
         nullptr,
         tempDir.c_str(),
         &si,
         &pi);
     if (!ok) {
+        DeleteFileW(updaterExe.c_str());
         outErr = L"アップデータの起動に失敗しました (エラーコード: " + std::to_wstring(GetLastError()) + L")";
         return false;
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;
+}
+
+int RunSelfUpdateApplier(DWORD parentPid, const std::wstring& zipPath, const std::wstring& installDir) {
+    // Wait for parent option.exe process to exit cleanly
+    if (parentPid != 0) {
+        HANDLE hParent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
+        if (hParent) {
+            WaitForSingleObject(hParent, 30000);
+            CloseHandle(hParent);
+        }
+    }
+    Sleep(350);
+
+    wchar_t tempDirBuf[MAX_PATH * 2]{};
+    DWORD tlen = GetTempPathW(static_cast<DWORD>(_countof(tempDirBuf)), tempDirBuf);
+    std::wstring tempDir = (tlen > 0 && tlen < _countof(tempDirBuf)) ? std::wstring(tempDirBuf, tlen) : L".\\";
+    std::wstring extractDir = tempDir + L"edudll_update_extract_" + std::to_wstring(GetCurrentProcessId());
+
+    std::wstring err;
+    if (!ExtractZipFile(zipPath, extractDir, err)) {
+        MessageBoxW(nullptr, (L"EducationDLL のアップデートに失敗しました。\n\n" + err).c_str(),
+            L"EducationDLL - アップデートエラー", MB_OK | MB_ICONERROR);
+        DeleteDirectoryRecursive(extractDir);
+        return 1;
+    }
+
+    // Unwrap single top-level directory inside the zip if present
+    std::wstring srcRoot = extractDir;
+    {
+        WIN32_FIND_DATAW fd{};
+        HANDLE hFind = FindFirstFileW((extractDir + L"\\*").c_str(), &fd);
+        int count = 0;
+        std::wstring singleDir;
+        if (hFind != INVALID_HANDLE_VALUE) {
+            do {
+                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                ++count;
+                if (count == 1 && (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                    singleDir = extractDir + L"\\" + fd.cFileName;
+                } else {
+                    singleDir.clear();
+                }
+            } while (FindNextFileW(hFind, &fd));
+            FindClose(hFind);
+        }
+        if (count == 1 && !singleDir.empty()) {
+            srcRoot = singleDir;
+        }
+    }
+
+    if (!CopyDirectoryUpdating(srcRoot, L"", installDir, err)) {
+        MessageBoxW(nullptr, (L"EducationDLL のアップデート適用中にエラーが発生しました。\n\n" + err).c_str(),
+            L"EducationDLL - アップデートエラー", MB_OK | MB_ICONERROR);
+        DeleteDirectoryRecursive(extractDir);
+        return 1;
+    }
+
+    DeleteDirectoryRecursive(extractDir);
+    DeleteFileW(zipPath.c_str());
+
+    // Relaunch updated option.exe
+    std::wstring optExe = installDir + L"\\option.exe";
+    if (FileExistsLocal(optExe)) {
+        std::wstring cmd = L"\"" + optExe + L"\" --updated";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(optExe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, installDir.c_str(), &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+    return 0;
 }
 
 } // namespace edudll

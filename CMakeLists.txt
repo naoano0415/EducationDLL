@@ -35,6 +35,7 @@ target_link_libraries(option PRIVATE
     ole32
     uuid
     uxtheme
+    dwmapi
     winhttp
     bcrypt
 )
